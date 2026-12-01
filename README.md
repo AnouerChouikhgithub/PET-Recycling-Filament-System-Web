@@ -19,7 +19,7 @@ README is the contract).
    VITE_ENVIRONMENT=development
    ```
 
-3. `npm install && npm run dev` → http://localhost:5173
+3. `npm ci && npm run dev` → http://localhost:5173
 
 Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 `3awedlou-dev`.
@@ -31,6 +31,7 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 | `npm run preview` | Preview the production build |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | Vitest + React Testing Library (jsdom) |
+| `npm run test:e2e` | Playwright browser smoke test (needs `npm run dev` running) |
 
 ## Screens and backend calls
 
@@ -47,20 +48,43 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 | Settings | `#/settings` | `GET /me` (session restore) + dashboard telemetry from context |
 | Notifications | shell panel | derived client-side from dashboard + recent sessions |
 
+## Hardware contract (web side)
+
+| Field | Contract | What the web app does |
+|---|---|---|
+| `setMotorSpeed` / telemetry `motorSpeed` | percent, 0–100 (100 % = 2500 steps/s) | 0–100 gauge, `%` unit; command input validated 1–100 whole percent |
+| Motor speed `0 %` | rejected by the firmware | reported as rejected (with the reason); Pause/Stop are offered instead |
+| `setTargetTemperature` | 20–260 °C | stated in Settings; **no temperature command UI exists yet** |
+| `setFan` | **not supported** by the Mega | not offered at all; presented as unsupported hardware |
+| `deviceAcknowledged` | `false` on the immediate 202; `true` only after a real MQTT `command_ack` | rendered only when the API reports `true`; otherwise the missing channel is stated |
+| Unreported telemetry channel | absent, not `0` | “Not reported”, never `0`/`off` |
+
 ## Honesty rules in the UI
 
 * **Unreported is not zero.** A telemetry channel stays `null` unless the sample
   is fresh; the UI shows “Not reported” (gauges, stat cards, tables) and never
   invents `0`/`off`. A stale sample is ignored rather than presented as current.
-* **Units are not invented.** Motor speed has no confirmed firmware unit and is
-  labelled “unit unverified”; other units come from the telemetry contract.
+* **Units come from the contract.** `setMotorSpeed` and telemetry `motorSpeed`
+  are **percent, 0–100** (100 % = 2500 steps/s; only the ESP32 gateway converts
+  to steps). The gauge spans 0–100 and the command input is validated 1–100 as
+  whole percent. A 0 % command is rejected by the firmware, so it is reported as
+  rejected — never silently dropped and never turned into a stop on the user's
+  behalf.
+* **Unsupported hardware is not offered.** Fan control (`setFan`) is rejected by
+  the Mega, so no fan control exists in the UI and the fan is presented as an
+  on/off channel with no speed. If a fan rejection ever arrives it is shown
+  verbatim rather than hidden.
 * **Totals are measured only.** PET/filament totals come from recycling records
   and production weights; a missing weight is excluded and labelled, not counted
   as zero. Bottle counts and CO₂e are explicitly estimates.
-* **Broker acceptance ≠ execution.** Command responses show the backend's
-  `delivery` state (published to broker / buffered, not sent) and
-  `deviceAcknowledged: false`; the user is told to confirm from fresh telemetry.
-  The stop dialog says it cannot confirm heater or spooler state.
+* **Broker acceptance ≠ execution.** Command feedback distinguishes exactly
+  what the API returns: **sending**, **published to the broker**, **queued (not
+  sent)**, **acknowledged** (only when `deviceAcknowledged` is true), **rejected**
+  (with the backend's own reason) and **no answer**. The immediate 202 always
+  carries `deviceAcknowledged: false`, and no API endpoint returns the audit
+  row, so a later device acknowledgement or device rejection **cannot be
+  observed from the web app**. The UI says that instead of inventing one. The
+  stop dialog says it cannot confirm heater or spooler state.
 * **Polling is labelled polling.** No WebSocket exists; the footer says “API
   refresh 10 s”, never “Live”.
 
@@ -78,7 +102,7 @@ src/
 ├── contexts/                # Auth, Machine, Theme, Toast providers
 ├── pages/                   # Dashboard, Machine, AgentChat, Recycling, Filament, Impact, History, Settings, Login
 ├── components/              # layout, ui kit, charts, icons, agent components
-├── lib/                     # router, format, csv, freshness, delivery copy, chat hook, useAsync
+├── lib/                     # router, format, csv, freshness, motor speed, command feedback, chat hook, useAsync
 ├── data/types.ts            # UI-only types
 └── styles/                  # tokens + component/page styles
 ```
@@ -118,19 +142,20 @@ single backbone. MQTT is prepared but has not been run against a live broker.
 |---|---|
 | Auth screens + session restore | Implemented |
 | Dashboard, machine, recycling, filament, impact, history, settings | Implemented |
-| Null/stale telemetry handling and unit labelling | Implemented |
-| Guarded command UI with delivery honesty | Implemented (backend guard verified; no physical device) |
+| Null/stale telemetry handling and percent motor speed | Implemented (unit tests + stubbed browser check) |
+| Guarded command UI with honest feedback states | Implemented for session + motor-speed commands; a device ack/device rejection is not exposed by the API, so it is reported as unobservable |
+| Real-backend verification of the screens | **Not run** — the Symfony backend was not running in this session (see Testing) |
 | AI assistant screen (non-streaming, explicit retry) | Prepared — mocked API tests only; no live provider |
 | Realtime transport | Future — 10 s polling is implemented and labelled |
-| Browser visual/E2E pass | Future — no automated browser run is wired |
+| Browser smoke test | Partly — Playwright smoke test added; the login surface was verified in a real browser, the signed-in walk needs credentials + backend |
 | Refresh-token storage/rotation/logout revocation | Future by design — the web keeps only the short-lived access token and logs out on 401; cookie-based refresh is not implemented |
 
 ## Prerequisites
 
 | Tool | Version |
 |---|---|
-| Node.js | 24 (what CI uses and what the local checks ran on; no `engines` field is declared) |
-| npm | 11 (CI installs npm 11 because npm 10's Arborist crashes on current registry peers) |
+| Node.js | 24 in CI; the checks recorded below ran locally on Node 22.23.3 (no `engines` field is declared) |
+| npm | 11 in CI (npm 10's Arborist crashes on current registry peers); the local run used npm 10.9.9 |
 
 ## Configuration
 
@@ -147,15 +172,36 @@ placeholders.
 ## Testing and quality
 
 ```bash
+npm ci               # lockfile install (must succeed — CI runs it)
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run: 8 files / 95 tests
+npm test             # vitest run: 10 files / 115 tests
 npm run build        # vite build (verifies bundling)
+npm run test:e2e     # Playwright, needs a dev server on 127.0.0.1:5173
 ```
 
-Latest results (2026-11-11, round 4): typecheck passes, **95 tests in 8 files pass**,
-build succeeds. Tests stub `fetch` and never touch the network; there is no
-lint step. CI (`.github/workflows/ci.yml`) runs Node 24 + npm 11, `npm ci`,
-typecheck, tests and build.
+Latest results (2026-12-01): typecheck passes, **115 tests in 10 files pass**,
+build succeeds, `npm ci` succeeds. Tests stub `fetch` and never touch the
+network; there is no lint step. CI (`.github/workflows/ci.yml`) runs Node 24 +
+npm 11, `npm ci`, typecheck, tests and build.
+
+### Browser smoke test — what was actually run
+
+`e2e/smoke.spec.ts` drives a real Chrome with Playwright:
+
+* **Verified here:** the app boots, the login screen renders, a failed
+  sign-in shows an honest error and never renders the signed-in shell.
+* **NOT verified here:** the signed-in walk. It is written (every screen, the
+  “API refresh 10 s” label, the 1–100 motor input) but it skips unless
+  `E2E_EMAIL`/`E2E_PASSWORD` are set **and** the Symfony backend with its device
+  simulator is running. The Symfony backend was not running in this session
+  (port 8000 was held by an unrelated server), so **no real-backend test was
+  run**.
+* The screens were additionally exercised in the browser with **stubbed API
+  responses** (dashboard percent/fan, command phases, offline state, dark/light,
+  390 px width). That is a UI check, **not** a backend integration test, and the
+  stub is not committed.
+* `npm run test:e2e` is **not wired into CI** (it needs a browser and a running
+dev server).
 
 Manual check of every relative README link/path:
 
@@ -188,10 +234,12 @@ has ever been made from this project, so real answer quality is unverified.
 ```text
 .
 ├── docs/screenshots/        # committed UI captures (README gallery)
+├── e2e/                     # Playwright browser smoke test
 ├── scripts/                 # README link checker, PNG downscaler
 ├── src/                     # app source (see Architecture)
 ├── index.html
 ├── package.json
+├── playwright.config.ts
 ├── tsconfig.json
 ├── vite.config.ts
 ├── vitest.config.ts
@@ -233,7 +281,9 @@ export command. `scripts/downscale-png.mjs` resizes a supplied image.
 | Login returns `429` | Rate limit | Wait `Retry-After`, or relax the limiter in local backend config |
 | `EADDRINUSE` on 5173 | Port occupied | Stop the other process or run Vite on another port |
 | Gauges show “Not reported” | No fresh telemetry | Expected; the device has not reported, or the sample is stale |
-| `deviceAcknowledged` is always `false` | No firmware ack channel exists | Expected until firmware acknowledgements ship |
+| `deviceAcknowledged` is always `false` | The immediate 202 never carries an ack, and no endpoint returns the audit row | Expected; confirm the result from fresh telemetry |
+| Motor speed gauge shows “Not reported” | The current hardware does not publish `motorSpeed` | Expected; the channel is accepted and stored but not reported yet |
+| Fan control is missing | `setFan` is rejected by the Mega | Expected; fan control is deliberately not offered |
 
 ## Related repositories
 
