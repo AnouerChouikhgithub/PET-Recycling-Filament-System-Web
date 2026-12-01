@@ -182,7 +182,7 @@ export function parseUsage(meta: Record<string, unknown>): AgentUsage | null {
  * Validates the untrusted 200 payload. A missing conversation id or message
  * body is a malformed response (never silently rendered as an empty answer).
  */
-export function parseChatResponse(data: unknown, meta: Record<string, unknown>): AgentChatResponse {
+function parseChatResponse(data: unknown, meta: Record<string, unknown>): AgentChatResponse {
   const payload = asRecord(data)
   const conversationId = payload?.conversationId
   const message = asRecord(payload?.message)

@@ -172,7 +172,7 @@ export interface MachineDashboardView extends Machine {
   recyclingTotals: RecyclingTotals
 }
 
-export type CommandDelivery = 'published_to_broker' | 'buffered_not_sent'
+type CommandDelivery = 'published_to_broker' | 'buffered_not_sent'
 
 /** POST /api/machines/{id}/commands — 202 response. */
 export interface MachineCommandResult {
@@ -202,13 +202,6 @@ export interface MachineCommandResult {
  * endpoint (conversations are only referenced by the id returned below).
  * ------------------------------------------------------------------ */
 
-export type AgentToolName =
-  | 'list_my_machines'
-  | 'get_latest_telemetry'
-  | 'get_recent_events'
-  | 'explain_fault_code'
-  | 'get_audit_log'
-
 /**
  * Metadata about one tool call the assistant made. The backend only ever
  * sends `{ name, summary }` — never raw tool payloads: `summary` is
@@ -219,7 +212,7 @@ export interface AgentToolCall {
   summary: string
 }
 
-export interface AgentAssistantMessage {
+interface AgentAssistantMessage {
   id: string
   role: 'assistant'
   content: string

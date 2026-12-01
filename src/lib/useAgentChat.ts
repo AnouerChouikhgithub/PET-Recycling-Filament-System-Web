@@ -28,7 +28,7 @@ interface LastAttempt {
   conversationId: string | null
 }
 
-export interface AgentChat {
+interface AgentChat {
   messages: ChatMessage[]
   conversationId: string | null
   sending: boolean

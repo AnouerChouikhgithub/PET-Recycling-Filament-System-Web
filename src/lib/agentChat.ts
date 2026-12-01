@@ -5,7 +5,7 @@
 import type { AgentToolCall } from '../types/api'
 import { AGENT_MESSAGE_MAX_CHARS } from '../api/agent'
 
-export type ChatRole = 'user' | 'assistant'
+type ChatRole = 'user' | 'assistant'
 
 export interface ChatMessage {
   id: string
@@ -25,7 +25,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_audit_log: 'Read the machine activity log',
 }
 
-export interface ToolCallPresentation {
+interface ToolCallPresentation {
   /** Known tool -> friendly label; unknown tool -> the raw name (a constant). */
   label: string
   /** Backend-provided summary verbatim (e.g. "get_latest_telemetry: 12 row(s)"). */

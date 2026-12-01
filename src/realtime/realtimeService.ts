@@ -19,9 +19,9 @@
 import { machinesApi } from '../api/machines'
 import type { MachineDashboardView, MachineTelemetry } from '../types/api'
 
-export type RealtimeTransport = 'websocket' | 'polling'
+type RealtimeTransport = 'websocket' | 'polling'
 
-export interface RealtimeHandlers {
+interface RealtimeHandlers {
   onTelemetry?: (telemetry: MachineTelemetry | null, dashboard: MachineDashboardView) => void
   onMachineStatus?: (dashboard: MachineDashboardView) => void
   onMachineEvent?: (event: { type: string; payload: Record<string, unknown>; occurredAt: string }) => void

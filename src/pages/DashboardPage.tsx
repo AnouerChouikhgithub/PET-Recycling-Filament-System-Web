@@ -126,9 +126,9 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="?" />} title="Motor Speed (unit unverified)" />
+            <CardHeader icon={<GaugeDot label="%" />} title="Motor Speed" subtitle="Percent of full scale · 100 % = 2500 steps/s" />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={motor.value} max={motor.max} display={motor.value == null ? 'Not reported' : String(Math.round(motor.value))} sublabel="unit unverified" />
+              <Gauge value={motor.value} min={0} max={100} display={motor.value == null ? 'Not reported' : `${Math.round(motor.value)}%`} sublabel="of 100 %" />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Motor state</span>
@@ -145,9 +145,9 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="%" />} title="Cooling Fan" />
+            <CardHeader icon={<GaugeDot label="⏻" />} title="Cooling Fan" subtitle="On/off channel · control is not supported by the hardware" />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={fan.value} max={fan.max} display={fan.value == null ? 'Not reported' : `${Math.round(fan.value)}%`} sublabel="of max" />
+              <Gauge value={fan.value} max={fan.max} display={fan.valueText ?? 'Not reported'} sublabel="on/off only" />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Fan</span>

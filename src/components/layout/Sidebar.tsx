@@ -4,7 +4,6 @@ import {
   BarChartIcon,
   ChevronDownIcon,
   CpuIcon,
-  HelpIcon,
   HomeIcon,
   LogoIcon,
   MonitorIcon,
@@ -135,11 +134,7 @@ export function Sidebar({
               </div>
             )}
           </div>
-          <button className="nav-item">
-            <HelpIcon size={18} />
-            Help & Guide
-          </button>
-          <button className="nav-item">
+          <button className="nav-item" onClick={() => go('settings')} aria-current={route === 'settings' ? 'page' : undefined}>
             <SettingsIcon size={18} />
             Settings
             <ChevronRightIconSmall />

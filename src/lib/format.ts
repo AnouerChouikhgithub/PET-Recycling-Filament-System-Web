@@ -4,14 +4,6 @@ export function formatKg(kg: number, digits = 1): string {
   return `${kg.toFixed(digits)} kg`
 }
 
-export function formatGrams(g: number): string {
-  return `${Math.round(g).toLocaleString('en-US')} g`
-}
-
-export function formatTemp(c: number): string {
-  return `${Math.round(c)}°C`
-}
-
 export function formatDuration(minutes: number): string {
   const h = Math.floor(minutes / 60)
   const m = Math.round(minutes % 60)
@@ -40,10 +32,6 @@ export function formatDate(iso: string): string {
     day: 'numeric',
     year: 'numeric',
   })
-}
-
-export function formatDateShort(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 export function formatTime(iso: string): string {

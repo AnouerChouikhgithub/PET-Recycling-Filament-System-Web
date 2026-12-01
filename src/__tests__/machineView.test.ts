@@ -45,6 +45,39 @@ function view(overrides: Partial<MachineDashboardView> = {}): MachineDashboardVi
 }
 
 describe('machine view telemetry honesty', () => {
+  it('uses the percent contract for motor speed and an on/off channel for the fan', () => {
+    const sensors = buildSensors(
+      view({ telemetry: telemetry({ motorSpeed: 42, fanState: true }) }),
+      260,
+      NOW,
+    )
+
+    const motor = sensors.find((s) => s.id === 'motor')
+    expect(motor?.unit).toBe('%')
+    expect(motor?.min).toBe(0)
+    expect(motor?.max).toBe(100)
+    expect(motor?.value).toBe(42)
+
+    // The fan has no speed channel, so it renders a state, not a percentage.
+    const fan = sensors.find((s) => s.id === 'fan')
+    expect(fan?.valueText).toBe('On')
+    expect(fan?.unit).toBe('')
+  })
+
+  it('keeps an unreported motor speed unreported instead of 0 %', () => {
+    const sensors = buildSensors(view(), 260, NOW)
+    const motor = sensors.find((s) => s.id === 'motor')
+    expect(motor?.value).toBeNull()
+
+    const subsystems = buildSubsystems(view(), NOW)
+    expect(subsystems.find((s) => s.key === 'motor')?.detail).toBe('Not reported')
+  })
+
+  it('describes a reported motor speed as a percentage of full scale', () => {
+    const subsystems = buildSubsystems(view({ telemetry: telemetry({ motorSpeed: 42 }) }), NOW)
+    expect(subsystems.find((s) => s.key === 'motor')?.detail).toBe('42 % of full scale')
+  })
+
   it('keeps every unreported channel null instead of zero or off', () => {
     const sensors = buildSensors(view(), 260, NOW)
     expect(sensors.map((s) => s.value)).toEqual([null, null, null, null])

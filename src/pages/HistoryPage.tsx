@@ -21,6 +21,7 @@ import { useMachine } from '../contexts/MachineContext'
 import { exportCsv } from '../lib/csv'
 import { formatDate, formatDateTime, formatDuration, timeAgo } from '../lib/format'
 import { compareNullableNumber } from '../lib/historySort'
+import { formatMotorSpeedPercent } from '../lib/motorSpeed'
 import type { FilamentProduction, MachineSession, MachineTelemetry } from '../types/api'
 
 type TabKey = 'sessions' | 'batches' | 'telemetry' | 'alerts'
@@ -300,7 +301,7 @@ function TelemetryList({ samples }: { samples: MachineTelemetry[] }) {
               <div className="timeline-title">
                 {t.temperature != null ? `${t.temperature.toFixed(1)}°C` : '—'}
                 {t.targetTemperature != null ? ` → ${Math.round(t.targetTemperature)}°C` : ''}
-                {t.motorSpeed != null ? ` · ${t.motorSpeed} (unit unverified)` : ''}
+                {t.motorSpeed != null ? ` · motor ${formatMotorSpeedPercent(t.motorSpeed)}` : ''}
                 {t.filamentDiameter != null ? ` · ${t.filamentDiameter.toFixed(2)} mm` : ''}
               </div>
               <div className="timeline-meta">

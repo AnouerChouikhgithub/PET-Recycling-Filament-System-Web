@@ -21,8 +21,23 @@ import { PageHeader, ConnPill } from '../components/layout/PageHeader'
 import { useMachine } from '../contexts/MachineContext'
 import { useToast } from '../contexts/ToastContext'
 import { timeAgo } from '../lib/format'
-import { commandDeliveryMessage } from '../lib/commandDelivery'
-import { ApiError } from '../api/client'
+import {
+  COMMAND_ACK_NOT_OBSERVABLE,
+  FAN_UNSUPPORTED,
+  SENDING_FEEDBACK,
+  feedbackFromFailure,
+  feedbackFromResult,
+  mentionsFan,
+} from '../lib/commandFeedback'
+import type { CommandFeedback } from '../lib/commandFeedback'
+import {
+  MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND,
+  MOTOR_SPEED_MAX_PERCENT,
+  MOTOR_SPEED_MIN_PERCENT,
+  formatMotorSpeedPercent,
+  validateMotorSpeedPercent,
+} from '../lib/motorSpeed'
+import type { MachineCommandType } from '../types/api'
 
 const SUB_ICON = {
   heater: ThermometerIcon,
@@ -44,40 +59,55 @@ export function MachinePage() {
 
   const [confirmStop, setConfirmStop] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [speedInput, setSpeedInput] = useState('')
+  const [speedError, setSpeedError] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<CommandFeedback | null>(null)
 
   const machine = view?.machine
   const telemetry = view?.telemetry ?? null
   const activeSession = view?.activeSession ?? null
   const connected = machine ? machine.status !== 'offline' : false
 
-  const run = async (label: string, action: () => Promise<unknown>) => {
+  /**
+   * One guarded command: sending → published / queued, or rejected / no answer.
+   * Broker acceptance is never shown as execution.
+   */
+  const sendGuarded = async (label: string, command: MachineCommandType, value?: number) => {
     setBusy(label)
+    setFeedback(SENDING_FEEDBACK)
     try {
-      await action()
+      const result = await sendCommand(command, value)
+      const next = feedbackFromResult(result)
+      setFeedback(next)
+      // Only a real acknowledgement gets a success toast; publication is informational.
+      toast.push(next.tone === 'danger' ? 'error' : next.tone === 'success' ? 'success' : 'info', next.title, next.detail)
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : (err as Error).message
-      toast.push('error', 'Command rejected', msg)
+      const next = feedbackFromFailure(err)
+      setFeedback(next)
+      toast.push('error', next.title, next.detail)
     } finally {
       setBusy(null)
     }
   }
 
-  const pause = () =>
-    run('pause', async () => {
-      const result = await sendCommand('pause')
-      toast.push('success', 'Pause command accepted', commandDeliveryMessage(result))
-    })
-  const resume = () =>
-    run('resume', async () => {
-      const result = await sendCommand('resume')
-      toast.push('success', 'Resume command accepted', commandDeliveryMessage(result))
-    })
-  const stop = () =>
-    run('stop', async () => {
-      setConfirmStop(false)
-      const result = await sendCommand('stop')
-      toast.push('success', 'Stop command accepted', commandDeliveryMessage(result))
-    })
+  const pause = () => sendGuarded('pause', 'pause')
+  const resume = () => sendGuarded('resume', 'resume')
+  const stop = () => {
+    setConfirmStop(false)
+    void sendGuarded('stop', 'stop')
+  }
+
+  const sendMotorSpeed = () => {
+    const parsed = validateMotorSpeedPercent(speedInput)
+    if (!parsed.ok) {
+      setSpeedError(parsed.message)
+      // A 0 % speed is a firmware rejection — reported, never silently ignored.
+      setFeedback({ phase: 'rejected', title: 'Rejected', detail: parsed.message, tone: 'danger', reason: parsed.message })
+      return
+    }
+    setSpeedError(null)
+    void sendGuarded('motor', 'setMotorSpeed', parsed.value)
+  }
 
   if (loading && !view) {
     return (
@@ -177,7 +207,7 @@ export function MachinePage() {
                       <tr key={s.id}>
                         <td style={{ fontWeight: 600 }}>{s.label}</td>
                         <td className="td-num" style={{ fontSize: 15 }}>
-                          {value == null ? 'Not reported' : `${value.toFixed(decimals)} ${s.unit}`}
+                          {value == null ? 'Not reported' : (s.valueText ?? `${value.toFixed(decimals)} ${s.unit}`.trim())}
                         </td>
                         <td className="hide-sm">
                           {s.history.length === 0 ? (
@@ -285,6 +315,64 @@ export function MachinePage() {
           </div>
         </Card>
 
+        {/* Motor speed command — percent of full scale (1-100) */}
+        <Card>
+          <CardHeader
+            icon={<MotorIcon size={18} />}
+            title="Motor speed"
+            subtitle={`Percent of full scale — ${MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND} steps/s at 100 %.`}
+            actions={<span className="meta-tag">Guarded command</span>}
+          />
+          <div className="card-body stack" style={{ gap: 14 }}>
+            <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div className="field" style={{ flex: '1 1 200px', maxWidth: 240 }}>
+                <label className="field-label" htmlFor="motor-speed">Motor speed (%)</label>
+                <input
+                  id="motor-speed"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MOTOR_SPEED_MIN_PERCENT}
+                  max={MOTOR_SPEED_MAX_PERCENT}
+                  step={1}
+                  placeholder={`${MOTOR_SPEED_MIN_PERCENT}–${MOTOR_SPEED_MAX_PERCENT}`}
+                  value={speedInput}
+                  onChange={(e) => setSpeedInput(e.target.value)}
+                  disabled={controlDisabled}
+                />
+              </div>
+              <Button onClick={sendMotorSpeed} disabled={controlDisabled}>
+                {busy === 'motor' ? 'Sending…' : 'Send speed'}
+              </Button>
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                Last reported: {formatMotorSpeedPercent(telemetry?.motorSpeed)}
+              </span>
+            </div>
+
+            {speedError && (
+              <div className="alert-banner alert-banner--error" role="alert">
+                <span>{speedError}</span>
+              </div>
+            )}
+
+            <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+              1–100 %. A speed of 0 % is rejected by the firmware — use Pause or Stop to halt the
+              motor. The backend validates and audits the command before anything reaches the
+              machine.
+            </div>
+
+            <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
+              <FanIcon size={16} style={{ color: 'var(--text-3)' }} />
+              <div>
+                <span className="meta-tag">Not supported</span>{' '}
+                <span style={{ fontSize: 13 }}>{FAN_UNSUPPORTED}</span>
+              </div>
+            </div>
+
+            {feedback && <CommandFeedbackBanner feedback={feedback} />}
+          </div>
+        </Card>
+
         {/* Warnings */}
         <Card>
           <CardHeader
@@ -342,5 +430,47 @@ export function MachinePage() {
         </div>
       )}
     </>
+  )
+}
+
+const PHASE_LABEL: Record<CommandFeedback['phase'], string> = {
+  sending: 'Sending',
+  published: 'Published',
+  queued_not_sent: 'Queued, not sent',
+  acknowledged: 'Acknowledged',
+  rejected: 'Rejected',
+  no_answer: 'No answer',
+}
+
+/** The command result as the backend actually reported it — nothing more. */
+function CommandFeedbackBanner({ feedback }: { feedback: CommandFeedback }) {
+  const className =
+    feedback.tone === 'danger'
+      ? 'alert-banner alert-banner--error'
+      : feedback.tone === 'warning'
+        ? 'alert-banner alert-banner--warning'
+        : feedback.tone === 'success'
+          ? 'ok-banner'
+          : 'info-banner'
+
+  return (
+    <div className={className} role="status" aria-live="polite">
+      <div>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <strong>{feedback.title}</strong>
+          <span className="meta-tag">{PHASE_LABEL[feedback.phase]}</span>
+        </div>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{feedback.detail}</div>
+        {feedback.commandId && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Command id {feedback.commandId}</div>
+        )}
+        {feedback.phase === 'published' && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{COMMAND_ACK_NOT_OBSERVABLE}</div>
+        )}
+        {feedback.phase === 'rejected' && mentionsFan(feedback.reason) && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{FAN_UNSUPPORTED}</div>
+        )}
+      </div>
+    </div>
   )
 }

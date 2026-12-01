@@ -1,4 +1,4 @@
-export type BadgeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+type BadgeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
 
 interface StatusBadgeProps {
   tone: BadgeTone

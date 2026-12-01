@@ -20,7 +20,7 @@ export const TELEMETRY_VERY_STALE_AFTER_SECONDS = 600
 
 export type FreshnessLabel = 'fresh' | 'stale' | 'very_stale' | 'unknown'
 
-export interface TelemetryFreshness {
+interface TelemetryFreshness {
   /** Whole seconds since the sample was recorded; null when not known. */
   ageSeconds: number | null
   label: FreshnessLabel

@@ -10,7 +10,7 @@ export type RouteName =
   | 'history'
   | 'settings'
 
-export const ROUTES: RouteName[] = [
+const ROUTES: RouteName[] = [
   'dashboard',
   'machine',
   'agent',

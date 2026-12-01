@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 
-export interface LinePoint {
+interface LinePoint {
   x: string
   y: number
 }
@@ -148,21 +148,5 @@ export function LineChart({
         </g>
       )}
     </svg>
-  )
-}
-
-export function ChartTooltip({
-  x,
-  y,
-  children,
-}: {
-  x: number
-  y: number
-  children: React.ReactNode
-}) {
-  return (
-    <div className="chart-tooltip" style={{ left: x, top: y }}>
-      {children}
-    </div>
   )
 }
