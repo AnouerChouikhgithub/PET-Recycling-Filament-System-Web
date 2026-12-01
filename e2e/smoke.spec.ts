@@ -19,14 +19,14 @@ const EMAIL = process.env.E2E_EMAIL ?? ''
 const PASSWORD = process.env.E2E_PASSWORD ?? ''
 
 const SCREENS: { hash: string; heading: RegExp }[] = [
-  { hash: '#/dashboard', heading: /recycling machine|standby|no machine linked/i },
+  { hash: '#/dashboard', heading: /good to see you|on standby|no machine linked/i },
   { hash: '#/machine', heading: /machine/i },
-  { hash: '#/recycling', heading: /recycling history/i },
+  { hash: '#/recycling', heading: /your recycling history/i },
   { hash: '#/filament', heading: /filament batches/i },
   { hash: '#/impact', heading: /one bottle at a time/i },
   { hash: '#/history', heading: /full activity log/i },
   { hash: '#/settings', heading: /your 3awedlou/i },
-  { hash: '#/agent', heading: /assistant/i },
+  { hash: '#/agent', heading: /ask about your machine/i },
 ]
 
 async function signIn(page: Page): Promise<void> {
@@ -86,11 +86,11 @@ test('walks every screen, the polling label and the motor-speed contract', async
 
   await speed.fill('0')
   await page.getByRole('button', { name: /send speed/i }).click()
-  await expect(page.getByText(/0 % is rejected by the firmware/i)).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: /0 % is rejected by the firmware/i }).first()).toBeVisible()
 
   await speed.fill('101')
   await page.getByRole('button', { name: /send speed/i }).click()
-  await expect(page.getByText(/cannot exceed 100 %/i)).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: /cannot exceed 100 %/i }).first()).toBeVisible()
 
   // Fan control is stated as unsupported by the hardware.
   await expect(page.getByText(/not supported by the Mega/i).first()).toBeVisible()
