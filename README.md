@@ -103,7 +103,6 @@ src/
 ├── pages/                   # Dashboard, Machine, AgentChat, Recycling, Filament, Impact, History, Settings, Login
 ├── components/              # layout, ui kit, charts, icons, agent components
 ├── lib/                     # router, format, csv, freshness, motor speed, command feedback, chat hook, useAsync
-├── data/types.ts            # UI-only types
 └── styles/                  # tokens + component/page styles
 ```
 
@@ -235,7 +234,7 @@ has ever been made from this project, so real answer quality is unverified.
 .
 ├── docs/screenshots/        # committed UI captures (README gallery)
 ├── e2e/                     # Playwright browser smoke test
-├── scripts/                 # README link checker, PNG downscaler
+├── scripts/                 # README link checker
 ├── src/                     # app source (see Architecture)
 ├── index.html
 ├── package.json
@@ -256,7 +255,7 @@ has ever been made from this project, so real answer quality is unverified.
 | ![Impact dark](docs/screenshots/impact-dark.png) | ![Impact light](docs/screenshots/impact-light.png) |
 
 The committed PNGs are the current captures; there is no automated screenshot
-export command. `scripts/downscale-png.mjs` resizes a supplied image.
+export command.
 
 ## Security notes
 

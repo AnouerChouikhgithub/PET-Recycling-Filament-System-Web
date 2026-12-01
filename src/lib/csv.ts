@@ -1,7 +1,4 @@
-/**
- * CSV export — pure client-side. In a real deployment this could point at a
- * backend report endpoint; for now it serialises mock data in the browser.
- */
+/** CSV export — pure client-side, serialising the rows the screen already has. */
 export function exportCsv(
   filename: string,
   headers: string[],

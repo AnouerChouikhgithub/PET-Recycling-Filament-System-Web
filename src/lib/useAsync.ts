@@ -11,9 +11,8 @@ interface AsyncResult<T> extends AsyncState<T> {
 }
 
 /**
- * Simulates async data fetching against the mock API so loading/empty/error
- * states are real. When a backend arrives, only `src/api`
- * changes — call sites keep using this hook.
+ * Runs an async function (always a real API call today) and exposes loading,
+ * error and an explicit retry — call sites never fetch in an effect directly.
  */
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncResult<T> {
   const [state, setState] = useState<AsyncState<T>>({ data: null, loading: true, error: null })
