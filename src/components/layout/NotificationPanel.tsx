@@ -1,4 +1,4 @@
-import type { MachineAlert } from '../../data/types'
+import type { MachineAlert } from '../../types/api'
 import { CheckCircleIcon, InfoIcon, WarningIcon, AlertOctagonIcon, CheckIcon } from '../icons'
 import { timeAgo } from '../../lib/format'
 import { EmptyState } from '../ui/states'

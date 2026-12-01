@@ -275,13 +275,6 @@ export function RecyclingPage() {
                   </button>
                 ))
               )}
-              {filteredBatches.length > 8 && (
-                <div style={{ padding: '12px 20px' }}>
-                  <button className="btn btn-ghost btn-sm">
-                    View all batches <ChevronRightIcon size={13} />
-                  </button>
-                </div>
-              )}
             </div>
           </Card>
         </div>

@@ -64,15 +64,6 @@ export const SettingsIcon = (p: IconProps) => (
   </svg>
 )
 
-export const HelpIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M9.3 9.5a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.2.9-1.2 1.8" />
-    <circle cx="12" cy="17" r="0.4" fill="currentColor" stroke="none" />
-    <circle cx="12" cy="17" r="0.9" strokeWidth="1.2" />
-  </svg>
-)
-
 export const WifiIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M2.5 9a15 15 0 0 1 19 0" />
