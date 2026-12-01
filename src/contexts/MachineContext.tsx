@@ -38,7 +38,7 @@ import type {
  * UI view model kept compatible with the existing pages (sensors/subsystems
  * cards). Derived from the API dashboard payload — never fabricated.
  */
-export interface MachineView {
+interface MachineView {
   machine: Machine
   telemetry: MachineTelemetry | null
   /** oldest → newest recent samples */
@@ -49,7 +49,7 @@ export interface MachineView {
   subsystems: Subsystem[]
 }
 
-export interface SensorReading {
+interface SensorReading {
   id: 'temp' | 'motor' | 'fan' | 'feed'
   label: string
   unit: string

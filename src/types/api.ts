@@ -172,7 +172,7 @@ export interface MachineDashboardView extends Machine {
   recyclingTotals: RecyclingTotals
 }
 
-export type CommandDelivery = 'published_to_broker' | 'buffered_not_sent'
+type CommandDelivery = 'published_to_broker' | 'buffered_not_sent'
 
 /** POST /api/machines/{id}/commands — 202 response. */
 export interface MachineCommandResult {
@@ -212,7 +212,7 @@ export interface AgentToolCall {
   summary: string
 }
 
-export interface AgentAssistantMessage {
+interface AgentAssistantMessage {
   id: string
   role: 'assistant'
   content: string

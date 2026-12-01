@@ -7,7 +7,7 @@ import { InfoIcon } from '../icons'
  * real entry of the backend FaultCodeTable. They are suggestions, not
  * promises that data exists for every machine.
  */
-export const SUGGESTED_PROMPTS: string[] = [
+const SUGGESTED_PROMPTS: string[] = [
   'Show my machines.',
   'What is the latest telemetry for my machine?',
   'Show recent machine events.',

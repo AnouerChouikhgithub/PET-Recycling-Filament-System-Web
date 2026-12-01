@@ -6,7 +6,7 @@ interface AsyncState<T> {
   error: Error | null
 }
 
-export interface AsyncResult<T> extends AsyncState<T> {
+interface AsyncResult<T> extends AsyncState<T> {
   retry: () => void
 }
 

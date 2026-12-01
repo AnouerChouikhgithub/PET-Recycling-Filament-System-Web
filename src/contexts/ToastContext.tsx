@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import type { ReactNode } from 'react'
 import { CheckCircleIcon, InfoIcon, WarningIcon, XIcon } from '../components/icons'
 
-export type ToastKind = 'success' | 'error' | 'info'
+type ToastKind = 'success' | 'error' | 'info'
 
-export interface Toast {
+interface Toast {
   id: number
   kind: ToastKind
   title: string
