@@ -480,8 +480,3 @@ export function useMachine(): MachineCtx {
   if (!ctx) throw new Error('useMachine must be used within MachineProvider')
   return ctx
 }
-
-/** Latest telemetry sample of the view, if any. */
-export function useLatestTelemetry(): MachineTelemetry | null {
-  return useMachine().view?.telemetry ?? null
-}

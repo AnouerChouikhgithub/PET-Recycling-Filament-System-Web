@@ -44,10 +44,7 @@ export function DataTable<T>({
             {columns.map((c) => (
               <th
                 key={c.key}
-                style={{
-                  textAlign: c.align ?? 'left',
-                  display: c.hideOnMobile ? undefined : undefined,
-                }}
+                style={{ textAlign: c.align ?? 'left' }}
                 className={c.hideOnMobile ? 'hide-sm' : undefined}
               >
                 {c.sortable && onSortChange ? (

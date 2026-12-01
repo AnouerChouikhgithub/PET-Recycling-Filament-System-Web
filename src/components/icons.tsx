@@ -139,19 +139,6 @@ export const ChevronRightIcon = (p: IconProps) => (
   </svg>
 )
 
-export const ChevronLeftIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="m15 6-6 6 6 6" />
-  </svg>
-)
-
-export const ArrowUpRightIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M7 17 17 7" />
-    <path d="M8 7h9v9" />
-  </svg>
-)
-
 export const SearchIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <circle cx="11" cy="11" r="7" />
@@ -211,12 +198,6 @@ export const LinkIcon = (p: IconProps) => (
   </svg>
 )
 
-export const PlusIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-)
-
 export const PauseIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M9 5v14M15 5v14" strokeWidth="2.4" />
@@ -246,12 +227,6 @@ export const CalendarIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5" width="17" height="16" rx="2" />
     <path d="M8 3v4M16 3v4M3.5 10.5h17" />
-  </svg>
-)
-
-export const FilterIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M3.5 5h17l-6.6 7.8V19l-3.8-2v-4.2L3.5 5Z" />
   </svg>
 )
 
@@ -308,15 +283,6 @@ export const ThermometerIcon = (p: IconProps) => (
   </svg>
 )
 
-export const GaugeIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M4.5 17.5a8.5 8.5 0 1 1 15 0" />
-    <path d="m12 14 3.5-5" />
-    <circle cx="12" cy="14.5" r="1.4" fill="currentColor" stroke="none" />
-    <path d="M4.5 17.5h15" opacity="0" />
-  </svg>
-)
-
 export const FanIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
@@ -362,34 +328,11 @@ export const ActivityIcon = (p: IconProps) => (
   </svg>
 )
 
-export const ZapIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M13 2.5 4.5 13.5H11L10 21.5l8.5-11H12l1-8Z" />
-  </svg>
-)
-
-export const GridIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <rect x="4" y="4" width="7" height="7" rx="1.5" />
-    <rect x="13" y="4" width="7" height="7" rx="1.5" />
-    <rect x="4" y="13" width="7" height="7" rx="1.5" />
-    <rect x="13" y="13" width="7" height="7" rx="1.5" />
-  </svg>
-)
-
 export const BoxesIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3Z" />
     <path d="M3.5 7.5 12 12l8.5-4.5" />
     <path d="M12 12v9" />
-  </svg>
-)
-
-export const FlaskIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M9.5 3h5" />
-    <path d="M10.5 3v5.2L5.6 17a2.2 2.2 0 0 0 2 3.3h8.8a2.2 2.2 0 0 0 2-3.3l-4.9-8.8V3" />
-    <path d="M7.8 14.5h8.4" />
   </svg>
 )
 

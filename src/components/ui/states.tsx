@@ -42,7 +42,3 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
     </div>
   )
 }
-
-export function Skeleton({ w = '100%', h = 14, r = 8 }: { w?: number | string; h?: number; r?: number }) {
-  return <div className="skeleton" style={{ width: w, height: h, borderRadius: r }} />
-}

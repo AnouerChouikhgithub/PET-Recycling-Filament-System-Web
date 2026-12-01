@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import {
   BellIcon,
-  CpuIcon,
   MailIcon,
   MapPinIcon,
   MonitorIcon,
@@ -254,7 +253,6 @@ export function SettingsPage() {
           Sign out
         </Button>
       </div>
-      <CpuIconless />
     </>
   )
 }
@@ -311,9 +309,4 @@ function ThemeCard({
       </span>
     </button>
   )
-}
-
-function CpuIconless() {
-  void CpuIcon
-  return null
 }
