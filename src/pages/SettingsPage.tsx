@@ -198,8 +198,10 @@ export function SettingsPage() {
               <div className="card-body">
                 <div className="muted" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
                   The backend refuses commands outside safe ranges before they ever reach the
-                  machine: heater target ≤ 300 °C, motor and fan 0–100 %. The same limits will be
-                  mirrored in the ESP32 firmware.
+                  machine: heater target 20–260 °C, motor speed 1–100 % (percent of full scale,
+                  100 % = 2500 steps/s). A motor speed of 0 % is rejected by the firmware — use
+                  pause or stop instead. Fan control (setFan) is not supported by the hardware and
+                  is rejected by the Mega, so it is not offered here.
                 </div>
               </div>
             </Card>

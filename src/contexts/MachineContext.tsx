@@ -55,6 +55,12 @@ export interface SensorReading {
   unit: string
   /** null means the machine did not report this channel — never render 0. */
   value: number | null
+  /**
+   * Display override for channels the hardware reports as a boolean.
+   * The cooling fan has no speed channel, so it renders "On"/"Off" instead of
+   * inventing a percentage.
+   */
+  valueText?: string
   /** null when no target was reported for this channel. */
   target: number | null
   status: 'nominal' | 'warning' | 'error'
@@ -134,20 +140,25 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
     },
     {
       id: 'motor',
+      // setMotorSpeed and telemetry motorSpeed are PERCENT, 0-100.
+      // 100 % = 2500 steps/s; only the ESP32 gateway converts to steps.
       label: 'Motor Speed',
-      unit: 'unit unverified',
+      unit: '%',
       value: t?.motorSpeed ?? null,
       target: null,
       status: 'nominal',
       history: historyOf((s) => s.motorSpeed),
       min: 0,
       max: 100,
+      decimals: 0,
     },
     {
       id: 'fan',
+      // fanState is a boolean channel; there is no fan speed to report.
       label: 'Cooling Fan',
-      unit: '%',
+      unit: '',
       value: t?.fanState == null ? null : t.fanState ? 100 : 0,
+      valueText: t?.fanState == null ? undefined : t.fanState ? 'On' : 'Off',
       target: null,
       status: 'nominal',
       history: historyOf((s) => (s.fanState == null ? null : s.fanState ? 100 : 0)),
@@ -198,7 +209,7 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
       detail: view.status === 'offline' || t == null
         ? 'No fresh telemetry'
         : t.motorSpeed != null
-          ? `${Math.round(t.motorSpeed)} (unit unverified)`
+          ? `${Math.round(t.motorSpeed)} % of full scale`
           : 'Not reported',
       state: reported(t?.motorState),
     },
@@ -209,7 +220,7 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
         ? 'No fresh telemetry'
         : t.fanState == null
           ? 'Not reported'
-          : `Fan ${t.fanState ? 'on' : 'off'}`,
+          : `Fan ${t.fanState ? 'on' : 'off'} (no speed channel)`,
       state: reported(t?.fanState),
     },
     {
