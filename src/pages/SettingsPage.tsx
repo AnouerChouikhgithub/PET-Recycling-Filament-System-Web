@@ -199,8 +199,9 @@ export function SettingsPage() {
                   The backend refuses commands outside safe ranges before they ever reach the
                   machine: heater target 20–260 °C, motor speed 1–100 % (percent of full scale,
                   100 % = 2500 steps/s). A motor speed of 0 % is rejected by the firmware — use
-                  pause or stop instead. Fan control (setFan) is not supported by the hardware and
-                  is rejected by the Mega, so it is not offered here.
+                  pause or stop instead. Fan control (setFan, 0–100 %) is accepted and applied by
+                  the Mega, but the gateway reports no fan speed, so the applied speed cannot be
+                  confirmed from this app.
                 </div>
               </div>
             </Card>

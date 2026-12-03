@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   COMMAND_ACK_NOT_OBSERVABLE,
-  FAN_UNSUPPORTED,
+  FAN_SPEED_NOT_REPORTED,
   SENDING_FEEDBACK,
   feedbackFromFailure,
   feedbackFromResult,
@@ -85,9 +85,9 @@ describe('command failures', () => {
     expect(feedback.detail).toContain('unknown')
   })
 
-  it('recognises a fan rejection so the unsupported channel can be explained', () => {
+  it('recognises a fan rejection so the unconfirmed channel can be explained', () => {
     expect(mentionsFan('setFan is rejected by the Mega')).toBe(true)
-    expect(mentionsFan(FAN_UNSUPPORTED)).toBe(true)
+    expect(mentionsFan(FAN_SPEED_NOT_REPORTED)).toBe(true)
     expect(mentionsFan('Motor speed must be between 1 and 100.')).toBe(false)
     expect(mentionsFan(undefined)).toBe(false)
   })

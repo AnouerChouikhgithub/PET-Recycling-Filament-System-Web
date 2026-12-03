@@ -23,7 +23,7 @@ import { useToast } from '../contexts/ToastContext'
 import { timeAgo } from '../lib/format'
 import {
   COMMAND_ACK_NOT_OBSERVABLE,
-  FAN_UNSUPPORTED,
+  FAN_SPEED_NOT_REPORTED,
   SENDING_FEEDBACK,
   feedbackFromFailure,
   feedbackFromResult,
@@ -364,8 +364,8 @@ export function MachinePage() {
             <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
               <FanIcon size={16} style={{ color: 'var(--text-3)' }} />
               <div>
-                <span className="meta-tag">Not supported</span>{' '}
-                <span style={{ fontSize: 13 }}>{FAN_UNSUPPORTED}</span>
+                <span className="meta-tag">Speed not reported</span>{' '}
+                <span style={{ fontSize: 13 }}>{FAN_SPEED_NOT_REPORTED}</span>
               </div>
             </div>
 
@@ -468,7 +468,7 @@ function CommandFeedbackBanner({ feedback }: { feedback: CommandFeedback }) {
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{COMMAND_ACK_NOT_OBSERVABLE}</div>
         )}
         {feedback.phase === 'rejected' && mentionsFan(feedback.reason) && (
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{FAN_UNSUPPORTED}</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{FAN_SPEED_NOT_REPORTED}</div>
         )}
       </div>
     </div>

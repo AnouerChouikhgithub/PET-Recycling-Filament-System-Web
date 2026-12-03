@@ -45,7 +45,7 @@ function view(overrides: Partial<MachineDashboardView> = {}): MachineDashboardVi
 }
 
 describe('machine view telemetry honesty', () => {
-  it('uses the percent contract for motor speed and an on/off channel for the fan', () => {
+  it('uses the percent contract for motor speed and never invents a fan reading', () => {
     const sensors = buildSensors(
       view({ telemetry: telemetry({ motorSpeed: 42, fanState: true }) }),
       260,
@@ -58,9 +58,10 @@ describe('machine view telemetry honesty', () => {
     expect(motor?.max).toBe(100)
     expect(motor?.value).toBe(42)
 
-    // The fan has no speed channel, so it renders a state, not a percentage.
+    // The gateway publishes no fan speed, so the row says so instead of a percentage.
     const fan = sensors.find((s) => s.id === 'fan')
-    expect(fan?.valueText).toBe('On')
+    expect(fan?.value).toBeNull()
+    expect(fan?.valueText).toBe('Not reported')
     expect(fan?.unit).toBe('')
   })
 
@@ -105,9 +106,9 @@ describe('machine view telemetry honesty', () => {
 
     expect(sensors[0].value).toBe(0)
     expect(sensors[1].value).toBe(0)
-    expect(sensors[2].value).toBe(0)
+    expect(sensors[2].value).toBeNull()
     expect(sensors[3].value).toBe(0)
-    expect(sensors[2].history).toEqual([0])
+    expect(sensors[2].history).toEqual([])
 
     const subsystems = buildSubsystems(
       view({
@@ -115,7 +116,7 @@ describe('machine view telemetry honesty', () => {
       }),
       NOW,
     )
-    expect(subsystems.slice(0, 3).map((s) => s.state)).toEqual(['off', 'off', 'off'])
+    expect(subsystems.slice(0, 3).map((s) => s.state)).toEqual(['off', 'off', 'unknown'])
   })
 
   it('does not claim an active subsystem from stale offline telemetry', () => {

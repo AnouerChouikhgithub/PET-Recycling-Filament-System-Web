@@ -56,9 +56,9 @@ interface SensorReading {
   /** null means the machine did not report this channel — never render 0. */
   value: number | null
   /**
-   * Display override for channels the hardware reports as a boolean.
-   * The cooling fan has no speed channel, so it renders "On"/"Off" instead of
-   * inventing a percentage.
+   * Display override for a channel with no honest numeric reading.
+   * The gateway reports no fan speed, so that row says "Not reported" instead
+   * of inventing a percentage.
    */
   valueText?: string
   /** null when no target was reported for this channel. */
@@ -154,14 +154,16 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
     },
     {
       id: 'fan',
-      // fanState is a boolean channel; there is no fan speed to report.
+      // The Mega drives the fans and accepts setFan, but the gateway publishes
+      // no fan channel: never derive a percentage from fanState, and never
+      // present the applied speed as confirmed.
       label: 'Cooling Fan',
       unit: '',
-      value: t?.fanState == null ? null : t.fanState ? 100 : 0,
-      valueText: t?.fanState == null ? undefined : t.fanState ? 'On' : 'Off',
+      value: null,
+      valueText: 'Not reported',
       target: null,
       status: 'nominal',
-      history: historyOf((s) => (s.fanState == null ? null : s.fanState ? 100 : 0)),
+      history: [],
       min: 0,
       max: 100,
     },
@@ -216,12 +218,10 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
     {
       key: 'cooling',
       label: 'Cooling',
-      detail: view.status === 'offline' || t == null
-        ? 'No fresh telemetry'
-        : t.fanState == null
-          ? 'Not reported'
-          : `Fan ${t.fanState ? 'on' : 'off'} (no speed channel)`,
-      state: reported(t?.fanState),
+      // No fan channel is published, so a command is never proof of motion and
+      // the applied speed stays unconfirmed from the app.
+      detail: 'Fan speed is not reported by the gateway — the applied speed is unconfirmed',
+      state: 'unknown',
     },
     {
       key: 'spooler',

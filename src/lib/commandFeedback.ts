@@ -45,8 +45,8 @@ export interface CommandFeedback {
 export const COMMAND_ACK_NOT_OBSERVABLE =
   'A later device acknowledgement cannot be observed from here: the 202 response always reports deviceAcknowledged: false and no API endpoint returns the audit row. Confirm the result from fresh telemetry.'
 
-export const FAN_UNSUPPORTED =
-  'Fan control (setFan) is not supported by the Mega — the device rejects the command, so no fan control is offered here.'
+export const FAN_SPEED_NOT_REPORTED =
+  'Fan control (setFan, 0–100 %) reaches the Mega, but the gateway reports no fan speed, so the applied speed cannot be confirmed here. The Mega keeps a safety floor: 100 % unless the machine is idle and cold, and never below 20 % while running.'
 
 export const SENDING_FEEDBACK: CommandFeedback = {
   phase: 'sending',
@@ -141,7 +141,9 @@ export function feedbackFromFailure(error: unknown): CommandFeedback {
 }
 
 /**
- * True when a rejection reason is about the (unsupported) fan channel.
+ * True when a rejection reason is about the fan channel: the command exists but
+ * its applied speed is not reported, so the rejection must be explained rather
+ * than shown as a bare error.
  * Matches the contract's `setFan` command name as well as the plain word.
  */
 export function mentionsFan(reason: string | undefined): boolean {

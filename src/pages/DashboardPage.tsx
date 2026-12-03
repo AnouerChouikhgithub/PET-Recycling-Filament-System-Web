@@ -146,9 +146,9 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="⏻" />} title="Cooling Fan" subtitle="On/off channel · control is not supported by the hardware" />
+            <CardHeader icon={<GaugeDot label="⏻" />} title="Cooling Fan" subtitle="Command available · the applied speed is not reported by the gateway" />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={fan.value} max={fan.max} display={fan.valueText ?? 'Not reported'} sublabel="on/off only" />
+              <Gauge value={fan.value} max={fan.max} display={fan.valueText ?? 'Not reported'} sublabel="speed not reported" />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Fan</span>
