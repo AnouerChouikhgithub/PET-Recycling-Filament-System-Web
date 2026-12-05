@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildSensors, buildSubsystems } from '../contexts/MachineContext'
+import { fanPercentFrom } from '../lib/fanTelemetry'
 import type { MachineDashboardView, MachineTelemetry } from '../types/api'
 
 const NOW = new Date('2026-11-10T12:00:00.000Z').getTime()
@@ -14,6 +15,7 @@ function telemetry(overrides: Partial<MachineTelemetry> = {}): MachineTelemetry 
     motorState: null,
     motorSpeed: null,
     fanState: null,
+    fanSpeed: null,
     filamentSpeed: null,
     filamentDiameter: null,
     energyConsumption: null,
@@ -58,11 +60,67 @@ describe('machine view telemetry honesty', () => {
     expect(motor?.max).toBe(100)
     expect(motor?.value).toBe(42)
 
-    // The gateway publishes no fan speed, so the row says so instead of a percentage.
+    // No fan percentage in this sample, so the row says so instead of inventing one.
     const fan = sensors.find((s) => s.id === 'fan')
     expect(fan?.value).toBeNull()
     expect(fan?.valueText).toBe('Not reported')
-    expect(fan?.unit).toBe('')
+    expect(fan?.unit).toBe('%')
+  })
+
+  it('prefers the first-class fanSpeed channel over the legacy extra mirror', () => {
+    expect(fanPercentFrom(telemetry({ fanSpeed: 80, extra: { fanPercent: 20 } }))).toBe(80)
+    // The mirror is the fallback for samples/gateways that predate the column.
+    expect(fanPercentFrom(telemetry({ fanSpeed: null, extra: { fanPercent: 20 } }))).toBe(20)
+    // A broken first-class value does not hide a valid mirror.
+    expect(fanPercentFrom(telemetry({ fanSpeed: 120, extra: { fanPercent: 20 } }))).toBe(20)
+    expect(fanPercentFrom(telemetry({ fanSpeed: null, extra: null }))).toBeNull()
+  })
+
+  it('reports the applied fan speed the machine publishes', () => {
+    const sample = telemetry({ fanState: true, extra: { fanPercent: 100 } })
+    const sensors = buildSensors(
+      view({
+        telemetry: sample,
+        recentTelemetry: [
+          telemetry({ extra: { fanPercent: 50 } }),
+          telemetry({ extra: { fanPercent: 100 } }),
+        ],
+      }),
+      260,
+      NOW,
+    )
+
+    const fan = sensors.find((s) => s.id === 'fan')
+    expect(fan?.value).toBe(100)
+    expect(fan?.valueText).toBeUndefined()
+    expect(fan?.unit).toBe('%')
+    expect(fan?.history).toEqual([50, 100])
+
+    const cooling = buildSubsystems(view({ telemetry: sample }), NOW).find((s) => s.key === 'cooling')
+    expect(cooling?.detail).toBe('Applied 100 % at the Mega')
+    expect(cooling?.state).toBe('on')
+  })
+
+  it('never invents a fan percentage from fanState or a bad extra value', () => {
+    const badExtras: Array<Record<string, unknown> | null> = [
+      null,
+      {},
+      { fanPercent: 150 },
+      { fanPercent: -1 },
+      { fanPercent: '100' },
+      { fanPercent: null },
+    ]
+    for (const extra of badExtras) {
+      const sample = telemetry({ fanState: true, extra })
+      expect(fanPercentFrom(sample)).toBeNull()
+      expect(buildSensors(view({ telemetry: sample }), 260, NOW).find((s) => s.id === 'fan')?.value).toBeNull()
+    }
+
+    // fanState still reports the output, but the percentage stays unknown.
+    const cooling = buildSubsystems(view({ telemetry: telemetry({ fanState: false }) }), NOW)
+      .find((s) => s.key === 'cooling')
+    expect(cooling?.state).toBe('off')
+    expect(cooling?.detail).toBe('Fan speed not reported')
   })
 
   it('keeps an unreported motor speed unreported instead of 0 %', () => {
@@ -116,7 +174,9 @@ describe('machine view telemetry honesty', () => {
       }),
       NOW,
     )
-    expect(subsystems.slice(0, 3).map((s) => s.state)).toEqual(['off', 'off', 'unknown'])
+    // Cooling now reports the Mega's applied fan output (false = off), so it is
+    // no longer permanently "unknown".
+    expect(subsystems.slice(0, 3).map((s) => s.state)).toEqual(['off', 'off', 'off'])
   })
 
   it('does not claim an active subsystem from stale offline telemetry', () => {

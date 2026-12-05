@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ActivityIcon,
   CpuIcon,
@@ -21,23 +21,19 @@ import { PageHeader, ConnPill } from '../components/layout/PageHeader'
 import { useMachine } from '../contexts/MachineContext'
 import { useToast } from '../contexts/ToastContext'
 import { timeAgo } from '../lib/format'
+import { feedbackFromFailure, feedbackFromResult } from '../lib/commandFeedback'
 import {
-  COMMAND_ACK_NOT_OBSERVABLE,
-  FAN_SPEED_NOT_REPORTED,
-  SENDING_FEEDBACK,
-  feedbackFromFailure,
-  feedbackFromResult,
-  mentionsFan,
-} from '../lib/commandFeedback'
-import type { CommandFeedback } from '../lib/commandFeedback'
-import {
-  MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND,
+  FAN_MAX_PERCENT,
+  FAN_MIN_PERCENT,
   MOTOR_SPEED_MAX_PERCENT,
   MOTOR_SPEED_MIN_PERCENT,
-  formatMotorSpeedPercent,
-  validateMotorSpeedPercent,
-} from '../lib/motorSpeed'
-import type { MachineCommandType } from '../types/api'
+  TARGET_TEMPERATURE_MAX_C,
+  TARGET_TEMPERATURE_MIN_C,
+  validateFanPercent,
+  validateMotorSpeed,
+  validateTargetTemperature,
+} from '../lib/machineControls'
+import type { MachineCommandType, MachineControls, MachineControlsPatch } from '../types/api'
 
 const SUB_ICON = {
   heater: ThermometerIcon,
@@ -54,14 +50,22 @@ export function MachinePage() {
     alerts,
     realtimeMode,
     sendCommand,
+    controls,
+    controlsSaving,
+    controlsError,
+    saveControls,
   } = useMachine()
   const toast = useToast()
 
   const [confirmStop, setConfirmStop] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [targetInput, setTargetInput] = useState('')
+  const [targetError, setTargetError] = useState<string | null>(null)
+  const [fanInput, setFanInput] = useState('')
+  const [fanError, setFanError] = useState<string | null>(null)
   const [speedInput, setSpeedInput] = useState('')
   const [speedError, setSpeedError] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<CommandFeedback | null>(null)
+  const [pendingControl, setPendingControl] = useState<string | null>(null)
 
   const machine = view?.machine
   const telemetry = view?.telemetry ?? null
@@ -74,20 +78,94 @@ export function MachinePage() {
    */
   const sendGuarded = async (label: string, command: MachineCommandType, value?: number) => {
     setBusy(label)
-    setFeedback(SENDING_FEEDBACK)
     try {
       const result = await sendCommand(command, value)
       const next = feedbackFromResult(result)
-      setFeedback(next)
       // Only a real acknowledgement gets a success toast; publication is informational.
       toast.push(next.tone === 'danger' ? 'error' : next.tone === 'success' ? 'success' : 'info', next.title, next.detail)
     } catch (err) {
       const next = feedbackFromFailure(err)
-      setFeedback(next)
       toast.push('error', next.title, next.detail)
     } finally {
       setBusy(null)
     }
+  }
+
+  /* Saved controls are drawn from the backend response, never from local "sent" state. */
+  useEffect(() => {
+    if (controls?.targetTemperatureC != null) setTargetInput(String(controls.targetTemperatureC))
+  }, [controls?.targetTemperatureC])
+
+  useEffect(() => {
+    if (controls?.fanPercent != null) setFanInput(String(controls.fanPercent))
+  }, [controls?.fanPercent])
+
+  useEffect(() => {
+    if (controls?.motorSpeed != null) setSpeedInput(String(controls.motorSpeed))
+  }, [controls?.motorSpeed])
+
+  /** Say what actually happened to the command — never that the output moved. */
+  const announceDispatch = (next: MachineControls): void => {
+    const dispatch = next.dispatch
+    if (!dispatch || dispatch.state === 'unchanged') {
+      toast.push('info', 'Control saved', 'No dispatchable change was in that request.')
+      return
+    }
+    if (dispatch.state === 'offline') {
+      toast.push('info', 'Saved — machine offline', 'The desired state is stored but nothing was published. Re-save while the machine is reachable.')
+      return
+    }
+    if (dispatch.state === 'sent') {
+      toast.push(
+        'success',
+        'Command sent',
+        `${dispatch.commands.map((c) => c.command).join(', ')} published to the broker. The applied values below update only after the device acknowledges and reports telemetry.`,
+      )
+      return
+    }
+    const failed = dispatch.commands.filter((c) => c.state === 'rejected' || c.state === 'unavailable')
+    toast.push('error', 'Saved, but a command failed', failed.map((c) => `${c.command}: ${c.error ?? c.state}`).join(' · '))
+  }
+
+  const saveControl = async (label: string, patch: MachineControlsPatch): Promise<void> => {
+    setPendingControl(label)
+    try {
+      announceDispatch(await saveControls(patch))
+    } catch (err) {
+      toast.push('error', 'Control not saved', (err as Error).message)
+    } finally {
+      setPendingControl(null)
+    }
+  }
+
+  const applyHeaterTarget = async (): Promise<void> => {
+    const parsed = validateTargetTemperature(targetInput)
+    if (!parsed.ok) {
+      setTargetError(parsed.message)
+      return
+    }
+    setTargetError(null)
+    await saveControl('heater', { heaterOn: true, targetTemperatureC: parsed.value })
+  }
+
+  const applyFan = async (): Promise<void> => {
+    const parsed = validateFanPercent(fanInput)
+    if (!parsed.ok) {
+      setFanError(parsed.message)
+      return
+    }
+    setFanError(null)
+    await saveControl('fan', { fanOn: true, fanPercent: parsed.value })
+  }
+
+  const applyMotorSpeed = async (): Promise<void> => {
+    const parsed = validateMotorSpeed(speedInput)
+    if (!parsed.ok) {
+      setSpeedError(parsed.message)
+      return
+    }
+    setSpeedError(null)
+    await saveControl('motor', { motorOn: true, motorSpeed: parsed.value })
   }
 
   const pause = () => sendGuarded('pause', 'pause')
@@ -95,18 +173,6 @@ export function MachinePage() {
   const stop = () => {
     setConfirmStop(false)
     void sendGuarded('stop', 'stop')
-  }
-
-  const sendMotorSpeed = () => {
-    const parsed = validateMotorSpeedPercent(speedInput)
-    if (!parsed.ok) {
-      setSpeedError(parsed.message)
-      // A 0 % speed is a firmware rejection — reported, never silently ignored.
-      setFeedback({ phase: 'rejected', title: 'Rejected', detail: parsed.message, tone: 'danger', reason: parsed.message })
-      return
-    }
-    setSpeedError(null)
-    void sendGuarded('motor', 'setMotorSpeed', parsed.value)
   }
 
   if (loading && !view) {
@@ -141,6 +207,20 @@ export function MachinePage() {
   const activeWarnings = alerts.filter((a) => a.severity === 'warning' || a.severity === 'error')
 
   const controlDisabled = offline || busy !== null
+  const controlsBusy = controlsSaving || pendingControl !== null
+
+  /* Applied = telemetry the machine reported; ack = the device's own answer
+   * to the command. Neither is derived from the click. */
+  const applied = controls?.applied ?? null
+  const appliedAt = applied?.sampledAt ? ` · ${timeAgo(applied.sampledAt)}` : ''
+  const ackOf = (command: MachineCommandType): { text: string; rejected: boolean } => {
+    const ack = controls?.acks?.[command]
+    if (!ack) return { text: 'No command sent to the device yet.', rejected: false }
+    const value = ack.value != null ? ` ${Math.round(ack.value)}` : ''
+    if (ack.state === 'accepted') return { text: `Device ack: ${ack.command}${value} accepted.`, rejected: false }
+    if (ack.state === 'rejected') return { text: `Device ack: ${ack.command}${value} rejected.`, rejected: true }
+    return { text: `Sent ${ack.command}${value}, waiting for the device ack.`, rejected: false }
+  }
 
   return (
     <>
@@ -315,61 +395,214 @@ export function MachinePage() {
           </div>
         </Card>
 
-        {/* Motor speed command — percent of full scale (1-100) */}
+        {/* Hardware controls — saved desired state (fans / motor / heater target) */}
         <Card>
           <CardHeader
-            icon={<MotorIcon size={18} />}
-            title="Motor speed"
-            subtitle={`Percent of full scale — ${MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND} steps/s at 100 %.`}
-            actions={<span className="meta-tag">Guarded command</span>}
+            icon={<CpuIcon size={18} />}
+            title="Hardware Controls"
+            subtitle="Saving a control dispatches the matching command. Applied values come from telemetry and the device ack."
+            actions={<span className="meta-tag">Desired → dispatched</span>}
           />
-          <div className="card-body stack" style={{ gap: 14 }}>
-            <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <div className="field" style={{ flex: '1 1 200px', maxWidth: 240 }}>
-                <label className="field-label" htmlFor="motor-speed">Motor speed (%)</label>
-                <input
-                  id="motor-speed"
-                  className="input"
-                  type="number"
-                  inputMode="numeric"
-                  min={MOTOR_SPEED_MIN_PERCENT}
-                  max={MOTOR_SPEED_MAX_PERCENT}
-                  step={1}
-                  placeholder={`${MOTOR_SPEED_MIN_PERCENT}–${MOTOR_SPEED_MAX_PERCENT}`}
-                  value={speedInput}
-                  onChange={(e) => setSpeedInput(e.target.value)}
-                  disabled={controlDisabled}
-                />
-              </div>
-              <Button onClick={sendMotorSpeed} disabled={controlDisabled}>
-                {busy === 'motor' ? 'Sending…' : 'Send speed'}
-              </Button>
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                Last reported: {formatMotorSpeedPercent(telemetry?.motorSpeed)}
-              </span>
-            </div>
-
-            {speedError && (
+          <div className="card-body stack" style={{ gap: 14, paddingTop: 4 }}>
+            {controlsError && (
               <div className="alert-banner alert-banner--error" role="alert">
-                <span>{speedError}</span>
+                <WarningIcon size={18} />
+                <span>{controlsError}</span>
               </div>
             )}
 
-            <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
-              1–100 %. A speed of 0 % is rejected by the firmware — use Pause or Stop to halt the
-              motor. The backend validates and audits the command before anything reaches the
-              machine.
-            </div>
+            <div className="grid grid-3">
+              {/* Cooling fans */}
+              <div className="subsystem-tile" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                  <span className="subsystem-tile-icon"><FanIcon size={19} /></span>
+                  <div>
+                    <div className="subsystem-tile-title">Cooling fans</div>
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      {controls
+                        ? `${controls.fanOn ? 'Saved: on' : 'Saved: off'}${controls.fanPercent != null ? ` · ${controls.fanPercent} %` : ''}`
+                        : 'Not loaded'}
+                    </div>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="fan-percent">Cooling (%)</label>
+                  <input
+                    id="fan-percent"
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    min={FAN_MIN_PERCENT}
+                    max={FAN_MAX_PERCENT}
+                    step={1}
+                    placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                    value={fanInput}
+                    onChange={(e) => setFanInput(e.target.value)}
+                  />
+                </div>
+                {fanError && (
+                  <div className="alert-banner alert-banner--error" role="alert">
+                    <span>{fanError}</span>
+                  </div>
+                )}
+                <div className="row" style={{ gap: 8 }}>
+                  <Button
+                    size="sm"
+                    variant={controls?.fanOn ? 'primary' : 'secondary'}
+                    onClick={() => void applyFan()}
+                    disabled={controlsBusy}
+                  >
+                    {pendingControl === 'fan' ? 'Saving…' : 'On'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={controls && !controls.fanOn ? 'primary' : 'secondary'}
+                    onClick={() => void saveControl('fan', { fanOn: false })}
+                    disabled={controlsBusy}
+                  >
+                    Off
+                  </Button>
+                </div>
+                <div className={ackOf('setFan').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  {applied?.fanPercent != null
+                    ? `Applied at the Mega: ${applied.fanPercent} %${appliedAt}`
+                    : 'Applied fan duty not reported'}
+                  <br />
+                  {ackOf('setFan').text}
+                </div>
+              </div>
 
-            <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
-              <FanIcon size={16} style={{ color: 'var(--text-3)' }} />
-              <div>
-                <span className="meta-tag">Speed not reported</span>{' '}
-                <span style={{ fontSize: 13 }}>{FAN_SPEED_NOT_REPORTED}</span>
+              {/* Stepper motor */}
+              <div className="subsystem-tile" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                  <span className="subsystem-tile-icon"><MotorIcon size={19} /></span>
+                  <div>
+                    <div className="subsystem-tile-title">Stepper motor</div>
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      {controls
+                        ? `${controls.motorOn ? 'Saved: on' : 'Saved: off'}${controls.motorSpeed != null ? ` · ${controls.motorSpeed} %` : ''}`
+                        : 'Not loaded'}
+                    </div>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="motor-speed">Speed (%)</label>
+                  <input
+                    id="motor-speed"
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    min={MOTOR_SPEED_MIN_PERCENT}
+                    max={MOTOR_SPEED_MAX_PERCENT}
+                    step={1}
+                    placeholder={`${MOTOR_SPEED_MIN_PERCENT}–${MOTOR_SPEED_MAX_PERCENT}`}
+                    value={speedInput}
+                    onChange={(e) => setSpeedInput(e.target.value)}
+                  />
+                </div>
+                {speedError && (
+                  <div className="alert-banner alert-banner--error" role="alert">
+                    <span>{speedError}</span>
+                  </div>
+                )}
+                <div className="row" style={{ gap: 8 }}>
+                  <Button
+                    size="sm"
+                    variant={controls?.motorOn ? 'primary' : 'secondary'}
+                    onClick={() => void applyMotorSpeed()}
+                    disabled={controlsBusy}
+                  >
+                    {pendingControl === 'motor' ? 'Saving…' : 'On'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={controls && !controls.motorOn ? 'primary' : 'secondary'}
+                    onClick={() => void saveControl('motor', { motorOn: false })}
+                    disabled={controlsBusy}
+                  >
+                    Off
+                  </Button>
+                </div>
+                <div className={ackOf('setMotorSpeed').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  {applied?.motorPercent != null
+                    ? `Applied at the Mega: ${applied.motorPercent} %${appliedAt}`
+                    : 'Applied motor speed not reported'}
+                  <br />
+                  {ackOf('setMotorSpeed').text}
+                  <br />
+                  Off is sent as pause: the motor stops, the heater keeps regulating.
+                </div>
+              </div>
+
+              {/* Temperature target */}
+              <div className="subsystem-tile" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                  <span className="subsystem-tile-icon"><ThermometerIcon size={19} /></span>
+                  <div>
+                    <div className="subsystem-tile-title">Temperature target</div>
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      {controls?.targetTemperatureC != null ? `Saved: ${controls.targetTemperatureC} °C` : 'No target saved'}
+                      {controls ? (controls.heaterOn ? ' · heater on' : ' · heater off') : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="target-temperature">Target (°C)</label>
+                  <input
+                    id="target-temperature"
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    min={TARGET_TEMPERATURE_MIN_C}
+                    max={TARGET_TEMPERATURE_MAX_C}
+                    step={1}
+                    placeholder={`${TARGET_TEMPERATURE_MIN_C}–${TARGET_TEMPERATURE_MAX_C}`}
+                    value={targetInput}
+                    onChange={(e) => setTargetInput(e.target.value)}
+                  />
+                </div>
+                {targetError && (
+                  <div className="alert-banner alert-banner--error" role="alert">
+                    <span>{targetError}</span>
+                  </div>
+                )}
+                <div className="row" style={{ gap: 8 }}>
+                  <Button
+                    size="sm"
+                    variant={controls?.heaterOn ? 'primary' : 'secondary'}
+                    onClick={() => void applyHeaterTarget()}
+                    disabled={controlsBusy}
+                  >
+                    {pendingControl === 'heater' ? 'Saving…' : 'On'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={controls && !controls.heaterOn ? 'primary' : 'secondary'}
+                    onClick={() => void saveControl('heater', { heaterOn: false })}
+                    disabled={controlsBusy}
+                  >
+                    Off
+                  </Button>
+                </div>
+                <div className={ackOf('setTargetTemperature').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  {applied?.temperatureC != null
+                    ? `Reads ${applied.temperatureC} °C · reported target ${applied.targetTemperatureC ?? '—'} °C${appliedAt}`
+                    : 'Temperature not reported'}
+                  <br />
+                  {ackOf('setTargetTemperature').text}
+                  <br />
+                  Off is sent as stop: heating and motor stop, the machine cools.
+                </div>
               </div>
             </div>
 
-            {feedback && <CommandFeedbackBanner feedback={feedback} />}
+            <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+              Each On/Off and value is saved and dispatched as a guarded command (guard → audit → broker).
+              The "Applied" lines are the last values the machine reported in telemetry and the device's
+              own command ack — a sent command is not proof that an output moved, and the fans keep a
+              100 % floor while the machine is hot or not idle, so the reported duty can differ from the
+              saved one.
+            </div>
           </div>
         </Card>
 
@@ -430,47 +663,5 @@ export function MachinePage() {
         </div>
       )}
     </>
-  )
-}
-
-const PHASE_LABEL: Record<CommandFeedback['phase'], string> = {
-  sending: 'Sending',
-  published: 'Published',
-  queued_not_sent: 'Queued, not sent',
-  acknowledged: 'Acknowledged',
-  rejected: 'Rejected',
-  no_answer: 'No answer',
-}
-
-/** The command result as the backend actually reported it — nothing more. */
-function CommandFeedbackBanner({ feedback }: { feedback: CommandFeedback }) {
-  const className =
-    feedback.tone === 'danger'
-      ? 'alert-banner alert-banner--error'
-      : feedback.tone === 'warning'
-        ? 'alert-banner alert-banner--warning'
-        : feedback.tone === 'success'
-          ? 'ok-banner'
-          : 'info-banner'
-
-  return (
-    <div className={className} role="status" aria-live="polite">
-      <div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <strong>{feedback.title}</strong>
-          <span className="meta-tag">{PHASE_LABEL[feedback.phase]}</span>
-        </div>
-        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{feedback.detail}</div>
-        {feedback.commandId && (
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Command id {feedback.commandId}</div>
-        )}
-        {feedback.phase === 'published' && (
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{COMMAND_ACK_NOT_OBSERVABLE}</div>
-        )}
-        {feedback.phase === 'rejected' && mentionsFan(feedback.reason) && (
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{FAN_SPEED_NOT_REPORTED}</div>
-        )}
-      </div>
-    </div>
   )
 }

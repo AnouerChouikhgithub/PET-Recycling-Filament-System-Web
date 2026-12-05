@@ -72,6 +72,78 @@ export interface Machine {
   owner: string | null
 }
 
+/**
+ * Desired control state saved for a machine (GET/PUT /api/machines/{id}/controls).
+ *
+ * This is operator INTENT, not execution: the firmware does not act on it yet.
+ * Telemetry remains the only proof of what the hardware actually did.
+ */
+/** `pending` until a device command_ack arrives (accepted | rejected). */
+export type MachineCommandAckState = 'pending' | 'accepted' | 'rejected'
+
+export interface MachineControlAck {
+  command: MachineCommandType
+  value: number | null
+  state: MachineCommandAckState
+  sentAt: string
+  acknowledgedAt: string | null
+}
+
+/** What the machine last REPORTED (telemetry) — never what was clicked. */
+export interface MachineControlApplied {
+  machineStatus: string
+  /** Applied fan duty at the Mega, percent; null = not reported. */
+  fanPercent: number | null
+  /** Applied motor speed, percent; null = not reported. */
+  motorPercent: number | null
+  temperatureC: number | null
+  targetTemperatureC: number | null
+  heaterOn: boolean | null
+  motorOn: boolean | null
+  fanOn: boolean | null
+  sampledAt: string | null
+}
+
+export interface MachineControlDispatchCommand {
+  command: MachineCommandType
+  value: number | null
+  /** sent = guard passed + broker accepted; not_sent = machine offline. */
+  state: 'sent' | 'rejected' | 'unavailable' | 'not_sent'
+  commandId: string | null
+  error: string | null
+}
+
+/** Outcome of the commands this PUT produced (not a measurement). */
+export interface MachineControlDispatch {
+  state: 'sent' | 'offline' | 'unchanged' | 'partial'
+  commands: MachineControlDispatchCommand[]
+}
+
+export interface MachineControls {
+  fanOn: boolean
+  motorOn: boolean
+  heaterOn: boolean
+  /** Desired heater target in °C; null = none set. */
+  targetTemperatureC: number | null
+  /** Desired cooling fan duty in percent (0–100); null = none set. */
+  fanPercent: number | null
+  /** Desired stepper speed in percent of full scale (1–100); null = none set. */
+  motorSpeed: number | null
+  /** Desired stepper travel in steps (reserved for the move-N-steps work). */
+  motorSteps: number | null
+  updatedAt: string | null
+  applied: MachineControlApplied
+  /** Latest ack per command type, keyed by the wire command name. */
+  acks: Record<string, MachineControlAck>
+  /** Present only on the PUT response that produced commands. */
+  dispatch: MachineControlDispatch | null
+}
+
+/** Partial update accepted by PUT /api/machines/{id}/controls. */
+export type MachineControlsPatch = Partial<
+  Pick<MachineControls, 'fanOn' | 'motorOn' | 'heaterOn' | 'targetTemperatureC' | 'fanPercent' | 'motorSpeed'>
+>
+
 export interface MachineTelemetry {
   id: string
   machineId: string
@@ -81,6 +153,8 @@ export interface MachineTelemetry {
   motorState: boolean | null
   motorSpeed: number | null
   fanState: boolean | null
+  /** Applied fan duty in percent (0-100); null = not reported. */
+  fanSpeed: number | null
   filamentSpeed: number | null
   filamentDiameter: number | null
   energyConsumption: number | null

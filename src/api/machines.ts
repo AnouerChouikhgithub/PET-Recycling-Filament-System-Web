@@ -5,6 +5,8 @@ import type {
   Machine,
   MachineCommandResult,
   MachineCommandType,
+  MachineControls,
+  MachineControlsPatch,
   MachineDashboardView,
   MachineSession,
   MachineTelemetry,
@@ -20,6 +22,16 @@ export const machinesApi = {
   /** One round trip powering the dashboard (machine + telemetry + session + totals). */
   dashboard(id: string): Promise<MachineDashboardView> {
     return api.get(`/machines/${id}/dashboard`)
+  },
+
+  /** Saved desired control state (fan / motor / heater target). */
+  controls(id: string): Promise<MachineControls> {
+    return api.get(`/machines/${id}/controls`)
+  },
+
+  /** Save a partial control change. The backend validates and returns the new state. */
+  saveControls(id: string, patch: MachineControlsPatch): Promise<MachineControls> {
+    return api.put(`/machines/${id}/controls`, patch)
   },
 
   telemetryHistory(id: string, params?: { limit?: number; offset?: number; since?: string }): Promise<MachineTelemetry[]> {

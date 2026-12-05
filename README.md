@@ -266,9 +266,9 @@ has ever been made from this project, so real answer quality is unverified.
 | ![Recycling dark](docs/screenshots/recycling-dark.png) | ![Recycling light](docs/screenshots/recycling-light.png) |
 | ![Impact dark](docs/screenshots/impact-dark.png) | ![Impact light](docs/screenshots/impact-light.png) |
 
-These captures predate the percent/fan rework (taken 2026-10-03), so their
-motor and fan gauges are out of date; there is no automated screenshot export
-command.
+Captured 2026-12-01 from the current build against the local Symfony backend, so
+the motor-speed card uses the percent contract and the fan card states it is not
+reported; there is no automated screenshot export command.
 
 ## Security notes
 
