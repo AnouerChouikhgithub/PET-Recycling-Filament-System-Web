@@ -57,7 +57,17 @@ function Gate() {
 
 function Shell() {
   const [route, navigate] = useRoute()
-  const { view, alerts, unreadAlerts, markAlertRead, markAllAlertsRead, error } = useMachine()
+  const {
+    view,
+    alerts,
+    unreadAlerts,
+    markAlertRead,
+    markAllAlertsRead,
+    error,
+    machines,
+    selectedId,
+    selectMachine,
+  } = useMachine()
   const { user, logout } = useAuth()
   const { resolved } = useTheme()
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -97,6 +107,9 @@ function Shell() {
         unreadAlerts={unreadAlerts}
         connected={connected}
         deviceName={deviceName}
+        machines={machines}
+        selectedId={selectedId}
+        onSelectMachine={selectMachine}
       />
 
       <div className="app-main">

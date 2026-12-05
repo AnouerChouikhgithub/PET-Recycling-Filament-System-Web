@@ -8,6 +8,7 @@ import { PageHeader, ConnPill } from '../components/layout/PageHeader'
 import { useMachine } from '../contexts/MachineContext'
 import { timeAgo, formatDuration } from '../lib/format'
 import { navigateTo } from '../lib/router'
+import { MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND, MOTOR_SPEED_MAX_PERCENT } from '../lib/motorSpeed'
 
 const ACTIVITY_ICON = {
   error: WrenchIcon,
@@ -126,9 +127,9 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="%" />} title="Motor Speed" subtitle="Percent of full scale · 100 % = 2500 steps/s" />
+            <CardHeader icon={<GaugeDot label="%" />} title="Motor Speed" subtitle={`Percent of full scale · 100 % = ${MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND} steps/s`} />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={motor.value} min={0} max={100} display={motor.value == null ? 'Not reported' : `${Math.round(motor.value)}%`} sublabel="of 100 %" />
+              <Gauge value={motor.value} min={0} max={MOTOR_SPEED_MAX_PERCENT} display={motor.value == null ? 'Not reported' : `${Math.round(motor.value)}%`} sublabel={`of ${MOTOR_SPEED_MAX_PERCENT} %`} />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Motor state</span>
@@ -145,9 +146,20 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="⏻" />} title="Cooling Fan" subtitle="On/off channel · control is not supported by the hardware" />
+            <CardHeader
+              icon={<GaugeDot label="⏻" />}
+              title="Cooling Fan"
+              subtitle={fan.value == null
+                ? 'Command available · the machine has not reported an applied speed'
+                : 'Applied speed reported by the machine'}
+            />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={fan.value} max={fan.max} display={fan.valueText ?? 'Not reported'} sublabel="on/off only" />
+              <Gauge
+                value={fan.value}
+                max={fan.max}
+                display={fan.value == null ? 'Not reported' : `${Math.round(fan.value)}%`}
+                sublabel={fan.value == null ? 'speed not reported' : 'applied speed'}
+              />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Fan</span>

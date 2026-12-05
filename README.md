@@ -129,7 +129,8 @@ Commands: browser → Symfony (guard → audit → MQTT) → ESP32 → Mega → 
 ```
 
 Web/Mobile never talk to MQTT, to the machine, or to each other; Symfony is the
-single backbone. MQTT is prepared but has not been run against a live broker.
+single backbone. MQTT was exercised here against the local loopback broker with
+the device simulator (2026-12-01); it has never run against real hardware.
 
 ## Status
 
@@ -141,12 +142,12 @@ single backbone. MQTT is prepared but has not been run against a live broker.
 |---|---|
 | Auth screens + session restore | Implemented |
 | Dashboard, machine, recycling, filament, impact, history, settings | Implemented |
-| Null/stale telemetry handling and percent motor speed | Implemented (unit tests + stubbed browser check) |
+| Null/stale telemetry handling and percent motor speed | Implemented (unit tests + a verified browser walk against the real API) |
 | Guarded command UI with honest feedback states | Implemented for session + motor-speed commands; a device ack/device rejection is not exposed by the API, so it is reported as unobservable |
-| Real-backend verification of the screens | **Not run** — the Symfony backend was not running in this session (see Testing) |
+| Real-backend verification of the screens | **Verified 2026-12-01** — Symfony backend + `bin/device-simulator.php` on loopback; all eight screens loaded, seven with real API data and the assistant with the backend's `AGENT_DISABLED` |
 | AI assistant screen (non-streaming, explicit retry) | Prepared — mocked API tests only; no live provider |
 | Realtime transport | Future — 10 s polling is implemented and labelled |
-| Browser smoke test | Partly — Playwright smoke test added; the login surface was verified in a real browser, the signed-in walk needs credentials + backend |
+| Browser smoke test | **Verified** — `npx playwright test` 2/2 pass against the real backend (login surface + signed-in walk of all eight screens) |
 | Refresh-token storage/rotation/logout revocation | Future by design — the web keeps only the short-lived access token and logs out on 401; cookie-based refresh is not implemented |
 
 ## Prerequisites
@@ -181,24 +182,35 @@ npm run test:e2e     # Playwright, needs a dev server on 127.0.0.1:5173
 Latest results (2026-12-01): typecheck passes, **115 tests in 10 files pass**,
 build succeeds, `npm ci` succeeds. Tests stub `fetch` and never touch the
 network; there is no lint step. CI (`.github/workflows/ci.yml`) runs Node 24 +
-npm 11, `npm ci`, typecheck, tests and build.
+npm 11, `npm ci`, typecheck, tests and build. The browser smoke test
+(`e2e/smoke.spec.ts`) also passes 2/2 against the real backend — see below.
 
 ### Browser smoke test — what was actually run
 
 `e2e/smoke.spec.ts` drives a real Chrome with Playwright:
 
-* **Verified here:** the app boots, the login screen renders, a failed
-  sign-in shows an honest error and never renders the signed-in shell.
-* **NOT verified here:** the signed-in walk. It is written (every screen, the
-  “API refresh 10 s” label, the 1–100 motor input) but it skips unless
-  `E2E_EMAIL`/`E2E_PASSWORD` are set **and** the Symfony backend with its device
-  simulator is running. The Symfony backend was not running in this session
-  (port 8000 was held by an unrelated server), so **no real-backend test was
-  run**.
-* The screens were additionally exercised in the browser with **stubbed API
-  responses** (dashboard percent/fan, command phases, offline state, dark/light,
-  390 px width). That is a UI check, **not** a backend integration test, and the
-  stub is not committed.
+* **Verified 2026-12-01 against the real backend** (`php -S 127.0.0.1:8001 -t
+  public` because port 8000 was held by an unrelated container, plus
+  `app:mqtt:consume` and `bin/device-simulator.php --machine=3awedlou-001`):
+  `npx playwright test` → **2 passed**. It covers the login surface, sign-in
+  with the dev fixture account, all eight screens rendering backend data, the
+  “API refresh 10 s” footer label, the 1–100 motor input with its 0 %/101 %
+  rejections, and the unsupported-fan statement.
+* **Also observed directly against that API:** every endpoint the screens call
+  answered `200` (`/me`, `/machines`, dashboard, sessions, recycling,
+  production, telemetry); `setMotorSpeed 42` returned `202
+  published_to_broker` and the simulator then reported `motorSpeed 42`;
+  `setMotorSpeed 0` and `setFan 80` were accepted by the API (202,
+  `deviceAcknowledged: false`) and rejected by the device
+  (`ack_status = rejected` on the audit row).
+* **Still not observable from the web app:** the `acknowledged` feedback
+  phase, because the 202 always reports `deviceAcknowledged: false` and no
+  endpoint returns the audit row; a live assistant answer, because that backend
+  has `AGENT_ENABLED` off and `/agent/chat` returns `404 AGENT_DISABLED` (the
+  screen states it); and any hardware behaviour. The screens were separately
+  exercised with **stubbed API responses** (command phases, offline state,
+  dark/light, 390 px width) — a UI check, not an integration test; that stub is
+  not committed.
 * `npm run test:e2e` is **not wired into CI** (it needs a browser and a running
 dev server).
 
@@ -254,8 +266,9 @@ has ever been made from this project, so real answer quality is unverified.
 | ![Recycling dark](docs/screenshots/recycling-dark.png) | ![Recycling light](docs/screenshots/recycling-light.png) |
 | ![Impact dark](docs/screenshots/impact-dark.png) | ![Impact light](docs/screenshots/impact-light.png) |
 
-The committed PNGs are the current captures; there is no automated screenshot
-export command.
+Captured 2026-12-01 from the current build against the local Symfony backend, so
+the motor-speed card uses the percent contract and the fan card states it is not
+reported; there is no automated screenshot export command.
 
 ## Security notes
 

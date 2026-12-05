@@ -16,6 +16,8 @@ import {
   XIcon,
 } from '../icons'
 import { useTheme } from '../../contexts/ThemeContext'
+import { MachineSelector } from './MachineSelector'
+import type { Machine } from '../../types/api'
 
 const NAV: { route: RouteName; label: string; icon: React.ReactNode }[] = [
   { route: 'dashboard', label: 'Home', icon: <HomeIcon size={19} /> },
@@ -33,6 +35,9 @@ interface SidebarProps {
   unreadAlerts: number
   connected: boolean
   deviceName: string
+  machines: Machine[]
+  selectedId: string | null
+  onSelectMachine: (id: string) => void
 }
 
 export function Sidebar({
@@ -43,6 +48,9 @@ export function Sidebar({
   unreadAlerts,
   connected,
   deviceName,
+  machines,
+  selectedId,
+  onSelectMachine,
 }: SidebarProps) {
   const { mode, resolved, setMode } = useTheme()
   const [themeOpen, setThemeOpen] = useState(false)
@@ -100,6 +108,14 @@ export function Sidebar({
         </nav>
 
         <div className="sidebar-section" />
+
+        <div className="sidebar-machine">
+          <MachineSelector
+            machines={machines}
+            selectedId={selectedId}
+            onSelect={onSelectMachine}
+          />
+        </div>
 
         <div className="conn-widget">
           <div className="conn-widget-top">
