@@ -4,7 +4,7 @@
  * brand green accent preserved.
  */
 import { useState } from 'react'
-import { LogoIcon } from '../components/icons'
+import { EyeIcon, EyeOffIcon, LogoIcon } from '../components/icons'
 import { useAuth, isCredentialsError } from '../contexts/AuthContext'
 import { ApiError } from '../api/client'
 
@@ -17,6 +17,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -85,17 +86,29 @@ export function LoginPage() {
           </div>
           <div className="field">
             <label className="field-label" htmlFor="login-password">Password</label>
-            <input
-              id="login-password"
-              className="input"
-              type="password"
-              required
-              minLength={8}
-              value={password}
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
-            />
+            <div className="password-input">
+              <input
+                id="login-password"
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={password}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+              </button>
+            </div>
           </div>
 
           {error && (

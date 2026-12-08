@@ -27,7 +27,7 @@ import { describeTelemetryFreshness } from '../lib/telemetryFreshness'
  * sidebar. It reuses the app shell, the API client, the machine context (for
  * the data-source strip only) and the toast/modal components. No second
  * polling loop starts here: the chat is request/response, while the
- * dashboards keep their existing 10 s refresh.
+ * dashboards keep their existing 3 s refresh.
  */
 export function AgentChatPage() {
   const chat = useAgentChat()

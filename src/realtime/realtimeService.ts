@@ -27,7 +27,14 @@ interface RealtimeHandlers {
   onMachineEvent?: (event: { type: string; payload: Record<string, unknown>; occurredAt: string }) => void
 }
 
-const REFRESH_MS = 10_000
+/**
+ * Dashboard cadence: 3 s while the page is visible (contract requirement).
+ * A failing request doubles the wait, up to MAX_REFRESH_MS, so an unreachable
+ * backend is not hit every 3 s forever; the first success restores the
+ * normal cadence.
+ */
+const REFRESH_MS = 3_000
+const MAX_REFRESH_MS = 60_000
 
 export class RealtimeService {
   private handlers: RealtimeHandlers = {}
@@ -35,6 +42,7 @@ export class RealtimeService {
   private timer: number | null = null
   private running = false
   private inFlight = false
+  private failures = 0
   private visibilityWatched = false
   private transport: RealtimeTransport = 'polling'
 
@@ -104,6 +112,13 @@ export class RealtimeService {
     if (this.running && !document.hidden) void this.poll()
   }
 
+  /** Wait for the next poll; never schedules while hidden or stopped. */
+  private schedule(ms: number): void {
+    this.stopPolling()
+    if (!this.running || document.hidden) return
+    this.timer = window.setTimeout(() => void this.poll(), ms)
+  }
+
   /**
    * A hidden tab must not keep polling (wasted requests, and the numbers the
    * user comes back to are stale). Pause on hide, refresh IMMEDIATELY on show -
@@ -115,8 +130,14 @@ export class RealtimeService {
     this.visibilityWatched = true
     document.addEventListener('visibilitychange', () => {
       if (!this.running) return
-      if (document.hidden) this.stopPolling()
-      else this.startPolling()
+      if (document.hidden) {
+        this.stopPolling()
+      } else {
+        // Coming back to the tab means "show current data now", and the
+        // back-off starts again from the normal cadence.
+        this.failures = 0
+        this.startPolling()
+      }
     })
   }
 
@@ -125,7 +146,6 @@ export class RealtimeService {
     this.stopPolling()
     if (document.hidden) return // the visibilitychange handler resumes us
     void this.poll()
-    this.timer = window.setInterval(() => void this.poll(), REFRESH_MS)
   }
 
   private stopPolling(): void {
@@ -137,17 +157,21 @@ export class RealtimeService {
 
   private async poll(): Promise<void> {
     if (!this.machineId || this.inFlight) return
+    const machineId = this.machineId
     this.inFlight = true
     try {
-      const dashboard = await machinesApi.dashboard(this.machineId)
+      const dashboard = await machinesApi.dashboard(machineId)
+      this.failures = 0
       this.handlers.onTelemetry?.(dashboard.telemetry, dashboard)
       this.handlers.onMachineStatus?.(dashboard)
     } catch {
       // Network/500 hiccups are surfaced by the owning screen's own error
-      // state; the polling loop keeps trying silently.
+      // state; the loop backs off instead of hammering the backend.
+      this.failures = Math.min(this.failures + 1, 5)
     } finally {
       this.inFlight = false
     }
+    this.schedule(Math.min(REFRESH_MS * 2 ** this.failures, MAX_REFRESH_MS))
   }
 }
 

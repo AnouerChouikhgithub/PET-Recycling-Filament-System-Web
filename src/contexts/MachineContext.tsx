@@ -24,7 +24,13 @@ import type { ReactNode } from 'react'
 import { machinesApi, sendMachineCommand } from '../api/machines'
 import { realtimeService } from '../realtime/realtimeService'
 import { useAuth } from './AuthContext'
-import { describeTelemetryFreshness } from '../lib/telemetryFreshness'
+import { describeTelemetryFreshness, formatAgeSeconds } from '../lib/telemetryFreshness'
+import {
+  SENSOR_FAULT_VALUE_TEXT,
+  describeFault,
+  hasSensorFault,
+  setpointMismatch,
+} from '../lib/machineHonesty'
 import { fanPercentFrom } from '../lib/fanTelemetry'
 import {
   persistMachineId,
@@ -41,6 +47,10 @@ import type {
   MachineDashboardView,
   MachineTelemetry,
 } from '../types/api'
+
+/** Same cadence as the dashboard poll; backs off on errors, pauses when hidden. */
+const CONTROLS_REFRESH_MS = 3_000
+const CONTROLS_MAX_REFRESH_MS = 60_000
 
 /**
  * UI view model kept compatible with the existing pages (sensors/subsystems
@@ -72,6 +82,13 @@ interface SensorReading {
   /** null when no target was reported for this channel. */
   target: number | null
   status: 'nominal' | 'warning' | 'error'
+  /**
+   * Badge override for a channel that is a COMMANDED setpoint rather than a
+   * measurement. The stepper is open-loop (A4988, no encoder), so its rate
+   * cannot be verified and must never be labelled "Nominal".
+   */
+  statusLabel?: string
+  statusTone?: 'success' | 'warning' | 'danger' | 'neutral'
   history: number[]
   min: number
   max: number
@@ -84,6 +101,8 @@ export interface Subsystem {
   detail: string
   /** unknown means the channel was absent or stale — never claim off. */
   state: 'on' | 'off' | 'fault' | 'unknown'
+  /** Badge text override (e.g. "Commanded on" for an open-loop output). */
+  stateLabel?: string
 }
 
 interface MachineCtx {
@@ -117,6 +136,13 @@ const Ctx = createContext<MachineCtx | null>(null)
 const deviation = (value: number, ref: number) =>
   Math.abs(value - ref) / Math.max(1, Math.abs(ref))
 
+/** Fan A and fan B were reported separately: name both next to the max duty. */
+function bothFanDuties(sample: MachineTelemetry | null): string {
+  if (!sample) return ''
+  if (sample.fanSpeedA == null || sample.fanSpeedB == null) return ''
+  return ` (A ${Math.round(sample.fanSpeedA)} %, B ${Math.round(sample.fanSpeedB)} %)`
+}
+
 /** Build the sensor cards from fresh, reported telemetry and history. */
 export function buildSensors(view: MachineDashboardView, maxTempC: number, now = Date.now()): SensorReading[] {
   const sample = view.telemetry
@@ -131,9 +157,17 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
 
   const target = t?.targetTemperature ?? null
   const tempValue = t?.temperature ?? null
+  // The backend nulls the temperature when the Mega sends its open/shorted
+  // sentinel and flags extra.sensorFault: the reading is missing because the
+  // probe is unusable, not because the channel does not exist.
+  const sensorFault = t != null && hasSensorFault(t)
   const fanPercent = fanPercentFrom(t)
+  // A deviation only means something while the heater is COMMANDED on. A cold
+  // barrel with the heater off is not drifting from a setpoint nobody drives,
+  // which used to raise a false "Check" after every Off.
+  const heaterCommanded = t?.heaterState === true
   const tempStatus: SensorReading['status'] =
-    tempValue == null || target == null
+    !heaterCommanded || tempValue == null || target == null
       ? 'nominal'
       : deviation(tempValue, target) > 0.18
         ? 'error'
@@ -147,8 +181,17 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
       label: 'Extruder Temp',
       unit: '°C',
       value: tempValue,
+      // A rejected reading is labelled as such; never as a number.
+      valueText: sensorFault ? SENSOR_FAULT_VALUE_TEXT : undefined,
       target,
-      status: tempStatus,
+      status: sensorFault ? 'error' : tempStatus,
+      // With the heater off there is no "nominal/drifting" judgement to make.
+      statusLabel: sensorFault
+        ? 'Sensor fault'
+        : t == null || heaterCommanded
+          ? undefined
+          : 'Heater off',
+      statusTone: sensorFault ? 'danger' : 'neutral',
       history: historyOf((s) => s.temperature),
       min: 0,
       max: maxTempC,
@@ -157,11 +200,18 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
       id: 'motor',
       // setMotorSpeed and telemetry motorSpeed are PERCENT, 0-100.
       // 100 % = 2500 steps/s; only the ESP32 gateway converts to steps.
-      label: 'Motor Speed',
+      //
+      // The A4988 driver is OPEN LOOP: the Mega reports the step rate it is
+      // commanding, not a measured speed. There is no encoder, no coil-current
+      // sense and no motor-present signal, so "the motor is turning" is never
+      // something this data can prove.
+      label: 'Motor Speed (commanded)',
       unit: '%',
       value: t?.motorSpeed ?? null,
       target: null,
       status: 'nominal',
+      statusLabel: t?.motorSpeed == null ? undefined : 'Commanded',
+      statusTone: 'neutral',
       history: historyOf((s) => s.motorSpeed),
       min: 0,
       max: 100,
@@ -172,12 +222,16 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
       // The Mega reports the APPLIED fan percentage in its T frame and the
       // gateway publishes it as fanSpeed (first-class, percent). fanState stays
       // a separate boolean, so a missing percentage is never inferred from it.
-      label: 'Cooling Fan',
+      // This is the COMMANDED duty the Mega applied after its safety floor.
+      // The fans have no tachometer, so nothing here proves they spin.
+      label: 'Cooling fans (max commanded)',
       unit: '%',
       value: fanPercent,
       valueText: fanPercent === null ? 'Not reported' : undefined,
       target: null,
       status: 'nominal',
+      statusLabel: fanPercent === null ? undefined : 'Commanded',
+      statusTone: 'neutral',
       history: historyOf((s) => fanPercentFrom(s)),
       min: 0,
       max: 100,
@@ -207,6 +261,14 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
   const fanPercent = fanPercentFrom(t)
   const reported = (value: boolean | null | undefined): 'on' | 'off' | 'unknown' =>
     !fresh || value == null ? 'unknown' : value ? 'on' : 'off'
+  // motorState is the Mega's own "steps/s > 0" flag: a COMMANDED output, not
+  // proof that the shaft turns. A disconnected motor reads exactly the same.
+  const motorState = reported(t?.motorState)
+  // Every Mega fault code is thermal/sensor-related (safety.h), and the latched
+  // fault forces the heater off. Without a fault code on the wire the heater is
+  // the only output that can be attributed honestly.
+  const faultLatched = view.status === 'error' && fresh
+  const sensorFault = t != null && hasSensorFault(t)
 
   return [
     {
@@ -216,10 +278,15 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
         ? 'No fresh telemetry'
         : t == null
           ? 'No fresh telemetry'
-          : t.targetTemperature != null
-          ? `Target ${Math.round(t.targetTemperature)}°C`
-          : 'Not reported',
-      state: reported(t?.heaterState),
+          : faultLatched
+            ? sensorFault
+              ? 'Sensor fault — no valid reading; heater off'
+              : 'Fault latched — heater off until cleared'
+            : t.targetTemperature != null
+              ? `Target ${Math.round(t.targetTemperature)}°C`
+              : 'Not reported',
+      state: faultLatched ? 'fault' : reported(t?.heaterState),
+      stateLabel: faultLatched ? 'Fault latched' : undefined,
     },
     {
       key: 'motor',
@@ -227,9 +294,11 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
       detail: view.status === 'offline' || t == null
         ? 'No fresh telemetry'
         : t.motorSpeed != null
-          ? `${Math.round(t.motorSpeed)} % of full scale`
-          : 'Not reported',
-      state: reported(t?.motorState),
+          ? `${Math.round(t.motorSpeed)} % commanded · open-loop, no feedback`
+          : 'Commanded rate not reported',
+      state: motorState,
+      stateLabel:
+        motorState === 'unknown' ? undefined : motorState === 'on' ? 'Commanded on' : 'Commanded off',
     },
     {
       key: 'cooling',
@@ -239,8 +308,8 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
       detail: t == null
         ? 'No fresh telemetry'
         : fanPercent == null
-          ? 'Fan speed not reported'
-          : `Applied ${fanPercent} % at the Mega`,
+          ? 'Fan duty not reported'
+          : `${fanPercent} % commanded${bothFanDuties(t)} · no tachometer, rotation not confirmed`,
       state: reported(t?.fanState),
     },
     {
@@ -339,17 +408,61 @@ export function MachineProvider({ children }: { children: ReactNode }) {
   }, [selectedId])
 
   /* Control state carries the device ack and applied telemetry, so it has to
-   * be re-read on the same cadence as the dashboard — otherwise a tile would
-   * keep showing "pending" long after the machine acknowledged the command. */
+   * be re-read on the same 3 s cadence as the dashboard — otherwise a tile
+   * would keep showing "pending" long after the machine acknowledged the
+   * command. A hidden tab does no work (and refreshes immediately on return);
+   * a failing request backs off instead of retrying every 3 s. */
   useEffect(() => {
     if (!selectedId) return
     const id = selectedId
-    const timer = window.setInterval(() => {
-      void loadControls(id)
-    }, 5000)
+    let stopped = false
+    let timer: number | null = null
+    let failures = 0
 
-    return () => window.clearInterval(timer)
-  }, [selectedId, loadControls])
+    const clear = (): void => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const tick = async (): Promise<void> => {
+      if (stopped || document.hidden) return
+      try {
+        const next = await machinesApi.controls(id)
+        if (stopped) return
+        failures = 0
+        setControls(next)
+      } catch {
+        if (stopped) return
+        // Keep the last known state: a hiccup must not blank the tiles.
+        failures = Math.min(failures + 1, 5)
+      }
+      if (stopped) return
+      clear()
+      timer = window.setTimeout(() => void tick(), Math.min(CONTROLS_REFRESH_MS * 2 ** failures, CONTROLS_MAX_REFRESH_MS))
+    }
+
+    const onVisibility = (): void => {
+      if (stopped) return
+      if (document.hidden) {
+        clear()
+        return
+      }
+      failures = 0
+      clear()
+      void tick()
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    void tick()
+
+    return () => {
+      stopped = true
+      clear()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [selectedId])
 
   const refresh = useCallback(() => {
     const id = selectedRef.current
@@ -392,9 +505,12 @@ export function MachineProvider({ children }: { children: ReactNode }) {
       if (!id) throw new Error('No machine is selected.')
       const result = await sendMachineCommand(id, command, value)
       refreshDashboard(id)
+      // The ack and the applied values changed with this command: re-read now
+      // instead of waiting for the next poll tick.
+      void loadControls(id)
       return result
     },
-    [refreshDashboard],
+    [loadControls, refreshDashboard],
   )
 
   const view: MachineView | null = useMemo(() => {
@@ -437,6 +553,7 @@ export function MachineProvider({ children }: { children: ReactNode }) {
             message: s.notes ?? `A session started ${new Date(s.startedAt).toLocaleString()} ended unexpectedly.`,
             date: s.endedAt ?? s.startedAt,
             read: false,
+            history: true,
           }))
         const completed = sessions.find((s) => "status" in s && s.status === 'completed')
         const completedAlert: MachineAlert | null = completed
@@ -450,6 +567,7 @@ export function MachineProvider({ children }: { children: ReactNode }) {
                   : 'The run finished and was archived.',
               date: completed.endedAt ?? completed.startedAt,
               read: false,
+              history: true,
             }
           : null
         setHistoryAlerts([...failed, ...(completedAlert ? [completedAlert] : [])])
@@ -472,20 +590,83 @@ export function MachineProvider({ children }: { children: ReactNode }) {
         message: 'The machine has not reported recently. Check its Wi-Fi connection.',
         date: new Date().toISOString(),
         read: false,
+        live: true,
       })
     }
+
+    // A latched fault is the single most important state on this page: the
+    // Mega cut the heater and will not heat until the latch is cleared.
+    if (dashboard?.status === 'error') {
+      const fault = describeFault(dashboard.telemetry)
+      const message =
+        fault.state === 'reported'
+          ? [
+              `The Mega latched “${fault.title}” (code ${fault.code}) and cut the heater.`,
+              fault.actions[0] ?? '',
+              'Clearing the latch is not available from this app.',
+            ]
+              .filter((part) => part !== '')
+              .join(' ')
+          : fault.state === 'none'
+            ? 'The machine reports an error status while its fault code is 0 (no fault). The two disagree, so the cause is unexplained. Clearing the latch is not available from this app.'
+            : 'The Mega reported a safety fault and cut the heater without a fault code — that is not the same as code 0 (no fault). Clearing the latch is not available from this app.'
+      derived.push({
+        id: 'machine-fault',
+        severity: 'error',
+        title: 'Machine faulted (latched)',
+        message,
+        date: dashboard.telemetry?.recordedAt ?? new Date().toISOString(),
+        read: false,
+        live: true,
+      })
+    }
+
+    const sample = dashboard?.telemetry ?? null
+    const sampleFreshness = describeTelemetryFreshness(sample?.recordedAt ?? null)
+    if (sample !== null && dashboard?.status !== 'offline' && sampleFreshness.label !== 'fresh') {
+      derived.push({
+        id: 'telemetry-stale',
+        severity: 'warning',
+        title: sampleFreshness.label === 'very_stale' ? 'Telemetry is very stale' : 'Telemetry is stale',
+        message: `The last sample is ${formatAgeSeconds(sampleFreshness.ageSeconds)} old, so no value on this page is current.`,
+        date: sample.recordedAt,
+        read: false,
+        live: true,
+      })
+    }
+
+    // Saved intent vs what the machine actually reports (a Mega restart resets
+    // its setpoint to 245 °C, so the two can silently diverge).
+    const mismatch =
+      sampleFreshness.label === 'fresh'
+        ? setpointMismatch(controls?.targetTemperatureC ?? null, sample?.targetTemperature ?? null)
+        : null
+    if (mismatch !== null && sample !== null) {
+      derived.push({
+        id: 'setpoint-mismatch',
+        severity: 'warning',
+        title: 'Saved target differs from the machine',
+        message: `Saved ${mismatch.savedC} °C, but the machine reports ${mismatch.reportedC} °C. A Mega restart resets the target to its default (245 °C) — press On to re-apply.`,
+        date: sample.recordedAt,
+        read: false,
+        live: true,
+      })
+    }
+
     if (dashboard?.activeSession?.status === 'in_progress') {
-        derived.push({
-          id: 'session-running',
-          severity: 'info',
-          title: 'Session in progress',
-          message: 'A recycling session is marked in progress. Confirm physical activity from fresh telemetry.',
-          date: dashboard.activeSession.startedAt,
-          read: false,
-        })
+      derived.push({
+        id: 'session-running',
+        severity: 'info',
+        title: 'Session in progress (recorded)',
+        message:
+          'A session row in the database is still marked in progress; it is not device activity. Confirm physical activity from fresh telemetry.',
+        date: dashboard.activeSession.startedAt,
+        read: false,
+        history: true,
+      })
     }
     return [...historyAlerts, ...derived].sort((a, b) => b.date.localeCompare(a.date))
-  }, [dashboard, historyAlerts])
+  }, [dashboard, historyAlerts, controls])
 
   const persistReadIds = (ids: string[]): void => {
     try {

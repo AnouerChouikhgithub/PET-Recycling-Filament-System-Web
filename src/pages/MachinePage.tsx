@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ActivityIcon,
   CpuIcon,
@@ -23,16 +23,23 @@ import { useToast } from '../contexts/ToastContext'
 import { timeAgo } from '../lib/format'
 import { feedbackFromFailure, feedbackFromResult } from '../lib/commandFeedback'
 import {
+  describeDeviceAck,
+  describeFault,
+  isDraftDirty,
+  setpointMismatch,
+  telemetryBadge,
+} from '../lib/machineHonesty'
+import {
   FAN_MAX_PERCENT,
   FAN_MIN_PERCENT,
   MOTOR_SPEED_MAX_PERCENT,
   MOTOR_SPEED_MIN_PERCENT,
   TARGET_TEMPERATURE_MAX_C,
   TARGET_TEMPERATURE_MIN_C,
-  validateFanPercent,
   validateMotorSpeed,
   validateTargetTemperature,
 } from '../lib/machineControls'
+import { buildFanPatch, isFanDraftDirty } from '../lib/fanControl'
 import type { MachineCommandType, MachineControls, MachineControlsPatch } from '../types/api'
 
 const SUB_ICON = {
@@ -54,6 +61,7 @@ export function MachinePage() {
     controlsSaving,
     controlsError,
     saveControls,
+    selectedId,
   } = useMachine()
   const toast = useToast()
 
@@ -61,7 +69,11 @@ export function MachinePage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [targetInput, setTargetInput] = useState('')
   const [targetError, setTargetError] = useState<string | null>(null)
+  /** "Speed applies to both fans" — one duty, or fan A and fan B apart. */
+  const [fanLinked, setFanLinked] = useState(true)
   const [fanInput, setFanInput] = useState('')
+  const [fanAInput, setFanAInput] = useState('')
+  const [fanBInput, setFanBInput] = useState('')
   const [fanError, setFanError] = useState<string | null>(null)
   const [speedInput, setSpeedInput] = useState('')
   const [speedError, setSpeedError] = useState<string | null>(null)
@@ -96,41 +108,127 @@ export function MachinePage() {
     if (controls?.targetTemperatureC != null) setTargetInput(String(controls.targetTemperatureC))
   }, [controls?.targetTemperatureC])
 
+  /* The fans follow the saved mode: one duty when linked, A and B apart when
+   * not. The values refresh from every poll, so the tile never shows a save
+   * the backend has already replaced. */
   useEffect(() => {
+    if (controls) setFanLinked(controls.fanLinked ?? true)
+  }, [controls?.fanLinked])
+
+  useEffect(() => {
+    if (controls?.fanLinked === false) return
     if (controls?.fanPercent != null) setFanInput(String(controls.fanPercent))
-  }, [controls?.fanPercent])
+  }, [controls?.fanLinked, controls?.fanPercent])
+
+  useEffect(() => {
+    if (controls?.fanLinked !== false) return
+    if (controls.fanAPercent != null) setFanAInput(String(controls.fanAPercent))
+    if (controls.fanBPercent != null) setFanBInput(String(controls.fanBPercent))
+  }, [controls?.fanLinked, controls?.fanAPercent, controls?.fanBPercent])
 
   useEffect(() => {
     if (controls?.motorSpeed != null) setSpeedInput(String(controls.motorSpeed))
   }, [controls?.motorSpeed])
 
+  /* A different machine must never inherit the previous machine's typed values. */
+  useEffect(() => {
+    setTargetInput('')
+    setFanInput('')
+    setFanAInput('')
+    setFanBInput('')
+    setFanLinked(true)
+    setSpeedInput('')
+    setTargetError(null)
+    setFanError(null)
+    setSpeedError(null)
+  }, [selectedId])
+
+  /* An edited value that was never applied is visible and survives a reload prompt. */
+  const targetDirty = isDraftDirty(targetInput, controls?.targetTemperatureC)
+  const fanDraft = { linked: fanLinked, fanPercent: fanInput, fanAPercent: fanAInput, fanBPercent: fanBInput }
+  const fanDirty = isFanDraftDirty(fanDraft, controls)
+  const speedDirty = isDraftDirty(speedInput, controls?.motorSpeed)
+  useEffect(() => {
+    if (!targetDirty && !fanDirty && !speedDirty) return
+    const warn = (event: BeforeUnloadEvent): void => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [targetDirty, fanDirty, speedDirty])
+
+  /* Leaving the page discards an edited value: name it on the way out. The
+   * toast provider sits above the router, so the message survives the unmount. */
+  const unsentDrafts = useRef<string[]>([])
+  useEffect(() => {
+    unsentDrafts.current = [
+      fanDirty
+        ? fanLinked
+          ? `${fanInput.trim()} % fan duty`
+          : `${fanAInput.trim()} % fan A, ${fanBInput.trim()} % fan B`
+        : null,
+      speedDirty ? `${speedInput.trim()} % motor speed` : null,
+      targetDirty ? `${targetInput.trim()} °C target` : null,
+    ].filter((entry): entry is string => entry !== null)
+  }, [fanDirty, speedDirty, targetDirty, fanInput, speedInput, targetInput])
+  useEffect(() => {
+    return () => {
+      const lost = unsentDrafts.current
+      if (lost.length === 0) return
+      toast.push(
+        'info',
+        'Unapplied value discarded',
+        `${lost.join(', ')} was typed but never sent — nothing was applied. Enter it again and press On if you still want it.`,
+      )
+    }
+    // Mount-only: the ref above always holds the latest drafts.
+  }, [])
+
   /** Say what actually happened to the command — never that the output moved. */
-  const announceDispatch = (next: MachineControls): void => {
+  const announceDispatch = (
+    next: MachineControls,
+  ): { tone: 'success' | 'info' | 'error'; title: string; detail: string } => {
     const dispatch = next.dispatch
     if (!dispatch || dispatch.state === 'unchanged') {
-      toast.push('info', 'Control saved', 'No dispatchable change was in that request.')
-      return
+      return {
+        tone: 'info',
+        title: 'Saved — no command sent',
+        detail:
+          "The values were stored, but nothing was published to the machine: this change does not map to a command in the machine's current state.",
+      }
     }
     if (dispatch.state === 'offline') {
-      toast.push('info', 'Saved — machine offline', 'The desired state is stored but nothing was published. Re-save while the machine is reachable.')
-      return
+      return {
+        tone: 'info',
+        title: 'Saved — machine offline',
+        detail: 'The desired state is stored but nothing was published. Re-save while the machine is reachable.',
+      }
     }
     if (dispatch.state === 'sent') {
-      toast.push(
-        'success',
-        'Command sent',
-        `${dispatch.commands.map((c) => c.command).join(', ')} published to the broker. The applied values below update only after the device acknowledges and reports telemetry.`,
-      )
-      return
+      return {
+        tone: 'success',
+        title: 'Command sent',
+        detail: `${dispatch.commands.map((c) => c.command).join(', ')} published to the broker. The applied values below update only after the device acknowledges and reports telemetry.`,
+      }
     }
     const failed = dispatch.commands.filter((c) => c.state === 'rejected' || c.state === 'unavailable')
-    toast.push('error', 'Saved, but a command failed', failed.map((c) => `${c.command}: ${c.error ?? c.state}`).join(' · '))
+    return {
+      tone: 'error',
+      title: 'Saved, but a command failed',
+      detail: failed.map((c) => `${c.command}: ${c.error ?? c.state}`).join(' · '),
+    }
   }
 
-  const saveControl = async (label: string, patch: MachineControlsPatch): Promise<void> => {
+  const saveControl = async (
+    label: string,
+    patch: MachineControlsPatch,
+    note?: string,
+  ): Promise<void> => {
     setPendingControl(label)
     try {
-      announceDispatch(await saveControls(patch))
+      const announcement = announceDispatch(await saveControls(patch))
+      toast.push(announcement.tone, announcement.title, note ? `${announcement.detail} ${note}` : announcement.detail)
     } catch (err) {
       toast.push('error', 'Control not saved', (err as Error).message)
     } finally {
@@ -138,6 +236,11 @@ export function MachinePage() {
     }
   }
 
+  /**
+   * Apply sends the VALUE only (shared contract): a temperature apply always
+   * dispatches setTargetTemperature and never starts the heater, and a speed
+   * apply never resumes the motor. On/Off are separate buttons.
+   */
   const applyHeaterTarget = async (): Promise<void> => {
     const parsed = validateTargetTemperature(targetInput)
     if (!parsed.ok) {
@@ -145,17 +248,17 @@ export function MachinePage() {
       return
     }
     setTargetError(null)
-    await saveControl('heater', { heaterOn: true, targetTemperatureC: parsed.value })
+    await saveControl('heater', { targetTemperatureC: parsed.value })
   }
 
   const applyFan = async (): Promise<void> => {
-    const parsed = validateFanPercent(fanInput)
+    const parsed = buildFanPatch(fanDraft)
     if (!parsed.ok) {
       setFanError(parsed.message)
       return
     }
     setFanError(null)
-    await saveControl('fan', { fanOn: true, fanPercent: parsed.value })
+    await saveControl('fan', parsed.patch)
   }
 
   const applyMotorSpeed = async (): Promise<void> => {
@@ -165,7 +268,29 @@ export function MachinePage() {
       return
     }
     setSpeedError(null)
-    await saveControl('motor', { motorOn: true, motorSpeed: parsed.value })
+    await saveControl('motor', { motorSpeed: parsed.value })
+  }
+
+  /** Heater On means start, so it needs a saved target first. */
+  const heaterOn = (): void => {
+    if (controls?.targetTemperatureC == null) {
+      setTargetError('Save a target temperature first: type it, press Apply, then press On. The heater has no setpoint yet.')
+      return
+    }
+    void saveControl('heater', { heaterOn: true })
+  }
+
+  /** Switching the fans apart seeds both fields from the linked duty. */
+  const toggleFanLink = (next: boolean): void => {
+    setFanLinked(next)
+    if (next) return
+    const seed = fanInput.trim() !== ''
+      ? fanInput.trim()
+      : controls?.fanPercent != null
+        ? String(controls.fanPercent)
+        : ''
+    if (fanAInput.trim() === '') setFanAInput(seed)
+    if (fanBInput.trim() === '') setFanBInput(seed)
   }
 
   const pause = () => sendGuarded('pause', 'pause')
@@ -173,6 +298,33 @@ export function MachinePage() {
   const stop = () => {
     setConfirmStop(false)
     void sendGuarded('stop', 'stop')
+  }
+
+  /** An Off switch never applies the number typed in its field — say so. */
+  const discarded = (what: string, raw: string): string | undefined =>
+    raw.trim() === '' ? undefined : `The ${what} you typed (${raw.trim()}) was NOT sent — Off only switches the output off.`
+
+  const fanOn = (): void => void saveControl('fan', { fanOn: true })
+
+  const fanOff = (): void => {
+    const note = fanDirty ? discarded('fan duty in per cent', fanInput) : undefined
+    setFanInput('')
+    setFanError(null)
+    void saveControl('fan', { fanOn: false }, note)
+  }
+
+  const motorOff = (): void => {
+    const note = speedDirty ? discarded('motor speed in per cent', speedInput) : undefined
+    setSpeedInput('')
+    setSpeedError(null)
+    void saveControl('motor', { motorOn: false }, note)
+  }
+
+  const heaterOff = (): void => {
+    const note = targetDirty ? discarded('target temperature in °C', targetInput) : undefined
+    setTargetInput('')
+    setTargetError(null)
+    void saveControl('heater', { heaterOn: false }, note)
   }
 
   if (loading && !view) {
@@ -204,7 +356,10 @@ export function MachinePage() {
   const running = status === 'extruding' || status === 'heating'
   const paused = status === 'paused'
   const offline = status === 'offline'
-  const activeWarnings = alerts.filter((a) => a.severity === 'warning' || a.severity === 'error')
+  const faulted = status === 'error'
+  /* Live state first; stored session history is never presented as current. */
+  const currentAlerts = alerts.filter((a) => !a.history && (a.severity === 'warning' || a.severity === 'error'))
+  const historicalAlerts = alerts.filter((a) => a.history && (a.severity === 'warning' || a.severity === 'error'))
 
   const controlDisabled = offline || busy !== null
   const controlsBusy = controlsSaving || pendingControl !== null
@@ -213,34 +368,56 @@ export function MachinePage() {
    * to the command. Neither is derived from the click. */
   const applied = controls?.applied ?? null
   const appliedAt = applied?.sampledAt ? ` · ${timeAgo(applied.sampledAt)}` : ''
-  const ackOf = (command: MachineCommandType): { text: string; rejected: boolean } => {
-    const ack = controls?.acks?.[command]
-    if (!ack) return { text: 'No command sent to the device yet.', rejected: false }
-    const value = ack.value != null ? ` ${Math.round(ack.value)}` : ''
-    if (ack.state === 'accepted') return { text: `Device ack: ${ack.command}${value} accepted.`, rejected: false }
-    if (ack.state === 'rejected') return { text: `Device ack: ${ack.command}${value} rejected.`, rejected: true }
-    return { text: `Sent ${ack.command}${value}, waiting for the device ack.`, rejected: false }
-  }
+  const ackOf = (command: MachineCommandType) => describeDeviceAck(controls?.acks?.[command])
+  /** Two separate fans never repeat the same "nothing sent" sentence twice. */
+  const fanAckText = ((): string => {
+    if (fanLinked) return ackOf('setFan').text
+    const fanA = ackOf('setFanA')
+    const fanB = ackOf('setFanB')
+    return fanA.text === fanB.text
+      ? 'No command sent to the device for fan A or fan B yet.'
+      : `${fanA.text} ${fanB.text}`
+  })()
+  const telemetryState = telemetryBadge(telemetry?.recordedAt ?? null)
+  const mismatch = setpointMismatch(controls?.targetTemperatureC ?? null, applied?.targetTemperatureC ?? null)
+  /* The device's own code, named by the backend's one code-to-text table. */
+  const fault = describeFault(telemetry)
 
   return (
     <>
       <PageHeader
         eyebrow="Machine control"
-        title={offline ? 'Machine is offline.' : running ? 'Machine status: running.' : paused ? 'Session paused.' : 'Machine is on standby.'}
+        title={
+          offline
+            ? 'Machine is offline.'
+            : faulted
+              ? 'Machine faulted — heating is off.'
+              : running
+                ? 'Machine status: running.'
+                : paused
+                  ? 'Session paused.'
+                  : 'Machine is on standby.'
+        }
         subtitle="Machine data delivered through the backend API."
         actions={<ConnPill connected={connected} machineName={machine.identifier} transport={realtimeMode} />}
       />
 
       <div className="stack">
         {/* Connection banner (replaces the old demo banner) */}
-        <div className={`info-banner ${offline ? '' : ''}`}>
+        <div className={offline || faulted ? 'alert-banner alert-banner--error' : 'info-banner'} role={offline || faulted ? 'alert' : undefined}>
           <div className="info-banner-left">
-            {offline ? <WarningIcon size={19} /> : <InfoIcon size={19} />}
+            {offline || faulted ? <WarningIcon size={19} /> : <InfoIcon size={19} />}
             <span>
               {offline ? (
                 <>
                   <strong>Machine offline.</strong> Last report{' '}
                   {machine.lastSeenAt ? timeAgo(machine.lastSeenAt) : 'never'}. Commands are disabled until it reconnects.
+                </>
+              ) : faulted ? (
+                <>
+                  <strong>Machine faulted.</strong> The device reported a latched safety fault, so the heater
+                  is off and the machine will not heat. This page cannot clear the latch: the backend has no
+                  clear command yet, and the Mega only reopens it once its own safe conditions are met.
                 </>
               ) : (
                 <>
@@ -251,6 +428,90 @@ export function MachinePage() {
           </div>
         </div>
 
+        {(faulted || fault.state === 'reported') && (
+          <Card>
+            <CardHeader
+              icon={<WarningIcon size={18} />}
+              title={
+                fault.state === 'reported'
+                  ? `Fault: ${fault.title} (code ${fault.code})`
+                  : 'Fault (latched by the Mega)'
+              }
+              subtitle="Reported by the device — not inferred by this page"
+            />
+            <div className="card-body stack" style={{ gap: 8 }}>
+              {fault.state === 'reported' ? (
+                <>
+                  <div>
+                    <strong>{fault.title} · code {fault.code}.</strong> {fault.meaning}
+                  </div>
+                  {!faulted && (
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      The device reports this fault code while the machine status is not “error”.
+                    </div>
+                  )}
+                  {fault.actions.length > 0 && (
+                    <div>
+                      <div
+                        className="muted"
+                        style={{ fontSize: 11.5, letterSpacing: 0.7, textTransform: 'uppercase' }}
+                      >
+                        What to do
+                      </div>
+                      <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 13, lineHeight: 1.55 }}>
+                        {fault.actions.map((action) => (
+                          <li key={action}>{action}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              ) : fault.state === 'none' ? (
+                <>
+                  <div>
+                    <strong>Fault code 0 — no fault reported.</strong>
+                  </div>
+                  <div className="muted" style={{ fontSize: 13 }}>
+                    The machine reports an error status, but its own fault code is 0 (no fault). The two
+                    disagree, so this page cannot name a cause: treat the error as unexplained.
+                  </div>
+                </>
+              ) : fault.state === 'unknown' ? (
+                <>
+                  <div>
+                    <strong>Fault code {fault.code}.</strong>
+                  </div>
+                  <div className="muted" style={{ fontSize: 13 }}>{fault.meaning}</div>
+                </>
+              ) : (
+                <>
+                  {/* Either a bare "not reported", or the one cause the backend
+                      CAN name without a code: a rejected thermistor reading. */}
+                  <div>
+                    <strong>{fault.title}.</strong>
+                  </div>
+                  <div className="muted" style={{ fontSize: 13 }}>{fault.meaning}</div>
+                  {fault.actions.length > 0 && (
+                    <ul className="muted" style={{ fontSize: 13, margin: '6px 0 0 18px' }}>
+                      {fault.actions.map((action) => (
+                        <li key={action}>{action}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+              <div className="muted" style={{ fontSize: 13 }}>
+                Clearing: <strong>not available from this app</strong>. There is no clear command in the
+                backend, so the latch stays until it is cleared on the device side.
+              </div>
+              <div className="muted" style={{ fontSize: 13 }}>
+                Saving a target temperature is still accepted and stored, but it will not heat while the
+                fault is latched.
+              </div>
+            </div>
+          </Card>
+        )}
+
         {/* Live sensor readings (real telemetry) */}
         <Card>
           <CardHeader
@@ -259,7 +520,9 @@ export function MachinePage() {
             subtitle={telemetry ? `Last sample ${timeAgo(telemetry.recordedAt)}` : 'Awaiting telemetry…'}
             actions={
               telemetry ? (
-                <StatusBadge tone="success" pulse>Reporting</StatusBadge>
+                <StatusBadge tone={telemetryState.tone} pulse={telemetryState.pulse}>
+                  {telemetryState.label}
+                </StatusBadge>
               ) : (
                 <StatusBadge tone="neutral">Awaiting telemetry</StatusBadge>
               )
@@ -287,7 +550,9 @@ export function MachinePage() {
                       <tr key={s.id}>
                         <td style={{ fontWeight: 600 }}>{s.label}</td>
                         <td className="td-num" style={{ fontSize: 15 }}>
-                          {value == null ? 'Not reported' : (s.valueText ?? `${value.toFixed(decimals)} ${s.unit}`.trim())}
+                          {value == null || s.valueText != null
+                            ? (s.valueText ?? 'Not reported')
+                            : `${value.toFixed(decimals)} ${s.unit}`.trim()}
                         </td>
                         <td className="hide-sm">
                           {s.history.length === 0 ? (
@@ -307,8 +572,10 @@ export function MachinePage() {
                           {s.target == null ? '—' : `${s.target.toFixed(decimals)} ${s.unit}`}
                         </td>
                         <td>
-                          <StatusBadge tone={noValue ? 'neutral' : tone} pulse={!noValue && connected}>
-                            {noValue ? '—' : s.status === 'nominal' ? 'Nominal' : s.status === 'warning' ? 'Drifting' : 'Check'}
+                          <StatusBadge tone={noValue ? 'neutral' : (s.statusTone ?? tone)} pulse={!noValue && connected && !s.statusLabel}>
+                            {noValue
+                              ? '—'
+                              : (s.statusLabel ?? (s.status === 'nominal' ? 'Nominal' : s.status === 'warning' ? 'Drifting' : 'Check'))}
                           </StatusBadge>
                         </td>
                       </tr>
@@ -336,8 +603,8 @@ export function MachinePage() {
                     </span>
                     <div>
                       <div className="subsystem-tile-title">{sub.label}</div>
-                      <StatusBadge tone={tone} pulse={sub.state === 'on'}>
-                        {sub.state === 'on' ? 'Active' : sub.state === 'fault' ? 'Fault' : sub.state === 'off' ? 'Off' : 'Not reported'}
+                      <StatusBadge tone={tone} pulse={sub.state === 'on' && !sub.stateLabel}>
+                        {sub.stateLabel ?? (sub.state === 'on' ? 'Active' : sub.state === 'fault' ? 'Fault' : sub.state === 'off' ? 'Off' : 'Not reported')}
                       </StatusBadge>
                       <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{sub.detail}</div>
                     </div>
@@ -420,55 +687,142 @@ export function MachinePage() {
                     <div className="subsystem-tile-title">Cooling fans</div>
                     <div className="muted" style={{ fontSize: 12.5 }}>
                       {controls
-                        ? `${controls.fanOn ? 'Saved: on' : 'Saved: off'}${controls.fanPercent != null ? ` · ${controls.fanPercent} %` : ''}`
+                        ? `${controls.fanOn ? 'Saved: on' : 'Saved: off'} · ${
+                            controls.fanLinked ?? true
+                              ? controls.fanPercent != null ? `${controls.fanPercent} % on both fans` : 'no duty saved'
+                              : `A ${controls.fanAPercent ?? '—'} % · B ${controls.fanBPercent ?? '—'} %`
+                          }`
                         : 'Not loaded'}
                     </div>
                   </div>
                 </div>
-                <div className="field">
-                  <label className="field-label" htmlFor="fan-percent">Cooling (%)</label>
+
+                <label
+                  className="row"
+                  htmlFor="fan-linked"
+                  style={{ gap: 8, alignItems: 'center', fontSize: 13, cursor: controlsBusy ? 'default' : 'pointer' }}
+                >
                   <input
-                    id="fan-percent"
-                    className="input"
-                    type="number"
-                    inputMode="numeric"
-                    min={FAN_MIN_PERCENT}
-                    max={FAN_MAX_PERCENT}
-                    step={1}
-                    placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
-                    value={fanInput}
-                    onChange={(e) => setFanInput(e.target.value)}
+                    id="fan-linked"
+                    type="checkbox"
+                    checked={fanLinked}
+                    disabled={controlsBusy}
+                    onChange={(e) => toggleFanLink(e.target.checked)}
                   />
-                </div>
+                  <span>Speed applies to both fans</span>
+                </label>
+
+                {fanLinked ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor="fan-percent">Cooling (%)</label>
+                    <input
+                      id="fan-percent"
+                      className="input"
+                      type="number"
+                      inputMode="numeric"
+                      min={FAN_MIN_PERCENT}
+                      max={FAN_MAX_PERCENT}
+                      step={1}
+                      placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                      value={fanInput}
+                      onChange={(e) => setFanInput(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
+                    <div className="field" style={{ flex: 1, minWidth: 0 }}>
+                      <label className="field-label" htmlFor="fan-a-percent">Fan A (%)</label>
+                      <input
+                        id="fan-a-percent"
+                        className="input"
+                        type="number"
+                        inputMode="numeric"
+                        min={FAN_MIN_PERCENT}
+                        max={FAN_MAX_PERCENT}
+                        step={1}
+                        placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                        value={fanAInput}
+                        onChange={(e) => setFanAInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ flex: 1, minWidth: 0 }}>
+                      <label className="field-label" htmlFor="fan-b-percent">Fan B (%)</label>
+                      <input
+                        id="fan-b-percent"
+                        className="input"
+                        type="number"
+                        inputMode="numeric"
+                        min={FAN_MIN_PERCENT}
+                        max={FAN_MAX_PERCENT}
+                        step={1}
+                        placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                        value={fanBInput}
+                        onChange={(e) => setFanBInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {fanDirty && (
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to send{' '}
+                    {fanLinked
+                      ? `${fanInput.trim() || '—'} % to both fans`
+                      : `A ${fanAInput.trim() || '—'} % and B ${fanBInput.trim() || '—'} %`}
+                    .
+                  </div>
+                )}
                 {fanError && (
                   <div className="alert-banner alert-banner--error" role="alert">
                     <span>{fanError}</span>
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyFan()} disabled={controlsBusy}>
+                    {pendingControl === 'fan' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.fanOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyFan()}
+                    onClick={fanOn}
                     disabled={controlsBusy}
                   >
-                    {pendingControl === 'fan' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
                     variant={controls && !controls.fanOn ? 'primary' : 'secondary'}
-                    onClick={() => void saveControl('fan', { fanOn: false })}
+                    onClick={fanOff}
                     disabled={controlsBusy}
                   >
                     Off
                   </Button>
                 </div>
-                <div className={ackOf('setFan').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
-                  {applied?.fanPercent != null
-                    ? `Applied at the Mega: ${applied.fanPercent} %${appliedAt}`
-                    : 'Applied fan duty not reported'}
+                <div
+                  className={
+                    ackOf('setFanA').rejected || ackOf('setFanB').rejected || ackOf('setFan').rejected
+                      ? 'alert-banner alert-banner--error'
+                      : 'muted'
+                  }
+                  style={{ fontSize: 12, lineHeight: 1.5 }}
+                >
+                  {fanLinked ? (
+                    <>
+                      {applied?.fanPercent != null
+                        ? `Applied duty reported by the machine: ${applied.fanPercent} %${appliedAt}`
+                        : 'Applied fan duty not reported'}
+                    </>
+                  ) : (
+                    <>
+                      {`Applied fan A: ${applied?.fanAPercent != null ? `${applied.fanAPercent} %` : 'not reported'} · `}
+                      {`Applied fan B: ${applied?.fanBPercent != null ? `${applied.fanBPercent} %` : 'not reported'}${appliedAt}`}
+                    </>
+                  )}
                   <br />
-                  {ackOf('setFan').text}
+                  Commanded duty — the fans have no tachometer, so this is the duty the Mega commands, not
+                  proof that they spin.
+                  <br />
+                  {fanAckText}
                 </div>
               </div>
 
@@ -480,7 +834,7 @@ export function MachinePage() {
                     <div className="subsystem-tile-title">Stepper motor</div>
                     <div className="muted" style={{ fontSize: 12.5 }}>
                       {controls
-                        ? `${controls.motorOn ? 'Saved: on' : 'Saved: off'}${controls.motorSpeed != null ? ` · ${controls.motorSpeed} %` : ''}`
+                        ? `${controls.motorOn ? 'Saved: on (commanded)' : 'Saved: off'}${controls.motorSpeed != null ? ` · ${controls.motorSpeed} %` : ''}`
                         : 'Not loaded'}
                     </div>
                   </div>
@@ -500,24 +854,32 @@ export function MachinePage() {
                     onChange={(e) => setSpeedInput(e.target.value)}
                   />
                 </div>
+                {speedDirty && (
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to send {speedInput.trim()} %.
+                  </div>
+                )}
                 {speedError && (
                   <div className="alert-banner alert-banner--error" role="alert">
                     <span>{speedError}</span>
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyMotorSpeed()} disabled={controlsBusy}>
+                    {pendingControl === 'motor' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.motorOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyMotorSpeed()}
+                    onClick={() => void saveControl('motor', { motorOn: true })}
                     disabled={controlsBusy}
                   >
-                    {pendingControl === 'motor' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
                     variant={controls && !controls.motorOn ? 'primary' : 'secondary'}
-                    onClick={() => void saveControl('motor', { motorOn: false })}
+                    onClick={motorOff}
                     disabled={controlsBusy}
                   >
                     Off
@@ -525,10 +887,14 @@ export function MachinePage() {
                 </div>
                 <div className={ackOf('setMotorSpeed').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
                   {applied?.motorPercent != null
-                    ? `Applied at the Mega: ${applied.motorPercent} %${appliedAt}`
-                    : 'Applied motor speed not reported'}
+                    ? `Commanded rate at the Mega: ${applied.motorPercent} %${appliedAt}`
+                    : 'Commanded rate not reported'}
                   <br />
                   {ackOf('setMotorSpeed').text}
+                  <br />
+                  Open-loop A4988 with no encoder: this is the step rate the Mega is commanding, not a
+                  measured speed. A disconnected, stalled or slipping motor reads the same here, so it
+                  cannot be detected — check the extruder by eye.
                   <br />
                   Off is sent as pause: the motor stops, the heater keeps regulating.
                 </div>
@@ -561,32 +927,59 @@ export function MachinePage() {
                     onChange={(e) => setTargetInput(e.target.value)}
                   />
                 </div>
+                {targetDirty && (
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to save {targetInput.trim() || '—'} °C.
+                  </div>
+                )}
                 {targetError && (
                   <div className="alert-banner alert-banner--error" role="alert">
                     <span>{targetError}</span>
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyHeaterTarget()} disabled={controlsBusy}>
+                    {pendingControl === 'heater' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.heaterOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyHeaterTarget()}
-                    disabled={controlsBusy}
+                    onClick={heaterOn}
+                    disabled={controlsBusy || controls?.targetTemperatureC == null}
+                    aria-describedby={controls?.targetTemperatureC == null ? 'heater-on-reason' : undefined}
                   >
-                    {pendingControl === 'heater' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
                     variant={controls && !controls.heaterOn ? 'primary' : 'secondary'}
-                    onClick={() => void saveControl('heater', { heaterOn: false })}
+                    onClick={heaterOff}
                     disabled={controlsBusy}
                   >
                     Off
                   </Button>
                 </div>
+                {controls?.targetTemperatureC == null && (
+                  <div className="muted" id="heater-on-reason" style={{ fontSize: 12 }}>
+                    On is disabled until a target temperature is saved. Press Apply to save the target,
+                    then On starts the heater.
+                  </div>
+                )}
+                {mismatch && (
+                  <div className="alert-banner alert-banner--warning" role="alert">
+                    <WarningIcon size={18} />
+                    <span>
+                      Saved <strong>{mismatch.savedC} °C</strong>, but the machine reports{' '}
+                      <strong>{mismatch.reportedC} °C</strong>. A Mega restart resets its target to the
+                      default 245 °C — press Apply to re-send the saved target.
+                    </span>
+                  </div>
+                )}
                 <div className={ackOf('setTargetTemperature').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
                   {applied?.temperatureC != null
-                    ? `Reads ${applied.temperatureC} °C · reported target ${applied.targetTemperatureC ?? '—'} °C${appliedAt}`
+                    ? `Reads ${applied.temperatureC} °C · machine target ${
+                        applied.targetTemperatureC != null ? `${applied.targetTemperatureC} °C` : 'not reported'
+                      }${appliedAt}`
                     : 'Temperature not reported'}
                   <br />
                   {ackOf('setTargetTemperature').text}
@@ -601,7 +994,8 @@ export function MachinePage() {
               The "Applied" lines are the last values the machine reported in telemetry and the device's
               own command ack — a sent command is not proof that an output moved, and the fans keep a
               100 % floor while the machine is hot or not idle, so the reported duty can differ from the
-              saved one.
+              saved one. The stepper is open-loop: its number is the commanded step rate and nothing in
+              this system can confirm the motor is connected or turning.
             </div>
           </div>
         </Card>
@@ -611,10 +1005,10 @@ export function MachinePage() {
           <CardHeader
             icon={<WarningIcon size={18} />}
             title="Warnings & Errors"
-            actions={<span className="meta-tag">Derived from machine state</span>}
+            actions={<span className="meta-tag">Now = live state · History = stored sessions</span>}
           />
-          <div className="card-body" style={{ paddingTop: 4 }}>
-            {activeWarnings.length === 0 ? (
+          <div className="card-body stack" style={{ paddingTop: 4, gap: 14 }}>
+            {currentAlerts.length === 0 && historicalAlerts.length === 0 ? (
               <div className="ok-banner">
                 <CheckCircleIcon size={20} />
                 <div>
@@ -625,18 +1019,40 @@ export function MachinePage() {
                 </div>
               </div>
             ) : (
-              <div className="stack" style={{ gap: 10 }}>
-                {activeWarnings.map((a) => (
-                  <div key={a.id} className={`alert-banner alert-banner--${a.severity === 'error' ? 'error' : 'warning'}`}>
-                    <WarningIcon size={18} />
-                    <div>
-                      <strong>{a.title}</strong>
-                      <div className="muted" style={{ fontSize: 13 }}>{a.message}</div>
-                      <div className="muted" style={{ fontSize: 12 }}>{timeAgo(a.date)}</div>
-                    </div>
+              <>
+                {currentAlerts.length > 0 && (
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="muted" style={{ fontSize: 11.5, letterSpacing: 0.7, textTransform: 'uppercase' }}>Now</div>
+                    {currentAlerts.map((a) => (
+                      <div key={a.id} className={`alert-banner alert-banner--${a.severity === 'error' ? 'error' : 'warning'}`}>
+                        <WarningIcon size={18} />
+                        <div>
+                          <strong>{a.title}</strong>
+                          <div className="muted" style={{ fontSize: 13 }}>{a.message}</div>
+                          <div className="muted" style={{ fontSize: 12 }}>{timeAgo(a.date)}</div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+                {historicalAlerts.length > 0 && (
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="muted" style={{ fontSize: 11.5, letterSpacing: 0.7, textTransform: 'uppercase' }}>
+                      History — stored session records, not current state
+                    </div>
+                    {historicalAlerts.map((a) => (
+                      <div key={a.id} className={`alert-banner alert-banner--${a.severity === 'error' ? 'error' : 'warning'}`}>
+                        <WarningIcon size={18} />
+                        <div>
+                          <strong>{a.title}</strong>
+                          <div className="muted" style={{ fontSize: 13 }}>{a.message}</div>
+                          <div className="muted" style={{ fontSize: 12 }}>{timeAgo(a.date)}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </Card>
