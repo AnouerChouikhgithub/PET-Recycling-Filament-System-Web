@@ -144,6 +144,17 @@ export type MachineControlsPatch = Partial<
   Pick<MachineControls, 'fanOn' | 'motorOn' | 'heaterOn' | 'targetTemperatureC' | 'fanPercent' | 'motorSpeed'>
 >
 
+/**
+ * One Mega fault code with its text, built from the backend's single
+ * FaultCodeTable. `code` 0 is the device's own "no fault" report.
+ */
+export interface MachineFault {
+  code: number
+  title: string
+  meaning: string
+  safeUserActions: string[]
+}
+
 export interface MachineTelemetry {
   id: string
   machineId: string
@@ -155,6 +166,10 @@ export interface MachineTelemetry {
   fanState: boolean | null
   /** Applied fan duty in percent (0-100); null = not reported. */
   fanSpeed: number | null
+  /** Mega FaultCode 0-6; null = the device did not report a code (never 0). */
+  faultCode: number | null
+  /** The table entry for `faultCode`; null = nothing reported. */
+  fault: MachineFault | null
   filamentSpeed: number | null
   filamentDiameter: number | null
   energyConsumption: number | null
@@ -234,6 +249,10 @@ export interface MachineAlert {
   message: string
   date: string
   read: boolean
+  /** Derived from the current machine state (fault, offline, stale, mismatch). */
+  live?: boolean
+  /** Read from stored session history — never presented as current state. */
+  history?: boolean
 }
 
 /** GET /api/machines/{id}/dashboard — one round trip for the dashboards. */

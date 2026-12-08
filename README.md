@@ -56,6 +56,7 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 | Motor speed `0 %` | rejected by the firmware | reported as rejected (with the reason); Pause/Stop are offered instead |
 | `setTargetTemperature` | 20–260 °C | stated in Settings; **no temperature command UI exists yet** |
 | `setFan` | **not supported** by the Mega | not offered at all; presented as unsupported hardware |
+| telemetry `faultCode` | Mega `FaultCode` 0–6; **absent = not reported, never 0** | named on the fault card with the “what to do” steps the backend publishes from its single `FaultCodeTable`; a missing code says “not reported” instead of assuming 0 (no fault) |
 | `deviceAcknowledged` | `false` on the immediate 202; `true` only after a real MQTT `command_ack` | rendered only when the API reports `true`; otherwise the missing channel is stated |
 | Unreported telemetry channel | absent, not `0` | “Not reported”, never `0`/`off` |
 
@@ -277,8 +278,8 @@ reported; there is no automated screenshot export command.
   **not** store or use one: on 401 it ends the session (local token cleared),
   and logout clears only that access token. Cookie-based refresh with
   server-side revocation is **Future**, not a hidden behaviour.
-* Auth surface is rate-limited by the backend (login 5/5 min, register 3/10 min,
-  refresh 30/5 min per IP).
+* Auth surface is rate-limited by the backend: login 5/5 min per IP in
+  production (unlimited in dev/test), register 3/10 min, refresh 30/5 min.
 * `VITE_*` values are public by construction. Never put tokens, broker
   credentials or JWT keys in this repository.
 * The backend dev broker is plaintext loopback only; never expose it.
