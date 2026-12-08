@@ -352,6 +352,22 @@ export const TrashIcon = (p: IconProps) => (
   </svg>
 )
 
+export const EyeIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+)
+
+export const EyeOffIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M10.6 6.1A9.9 9.9 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-2.5 3.2" />
+    <path d="M6.5 7.7A16.7 16.7 0 0 0 2.5 12S6 18 12 18a9.6 9.6 0 0 0 4.1-.9" />
+    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    <path d="m3 3 18 18" />
+  </svg>
+)
+
 export const LogoIcon = (p: IconProps) => (
   <svg width={p.size ?? 26} height={p.size ?? 26} viewBox="0 0 24 24" fill="none" aria-hidden>
     <path

@@ -16,6 +16,10 @@ function telemetry(overrides: Partial<MachineTelemetry> = {}): MachineTelemetry 
     motorSpeed: null,
     fanState: null,
     fanSpeed: null,
+    fanSpeedA: null,
+    fanSpeedB: null,
+    faultCode: null,
+    fault: null,
     filamentSpeed: null,
     filamentDiameter: null,
     energyConsumption: null,
@@ -97,8 +101,36 @@ describe('machine view telemetry honesty', () => {
     expect(fan?.history).toEqual([50, 100])
 
     const cooling = buildSubsystems(view({ telemetry: sample }), NOW).find((s) => s.key === 'cooling')
-    expect(cooling?.detail).toBe('Applied 100 % at the Mega')
+    expect(cooling?.detail).toBe('100 % commanded · no tachometer, rotation not confirmed')
     expect(cooling?.state).toBe('on')
+  })
+
+  it('does not call a cold barrel "drifting" while the heater is off', () => {
+    const sensors = buildSensors(
+      view({ telemetry: telemetry({ temperature: 31.4, targetTemperature: 60, heaterState: false }) }),
+      260,
+      NOW,
+    )
+
+    const temp = sensors.find((s) => s.id === 'temp')
+    expect(temp?.status).toBe('nominal')
+    expect(temp?.statusLabel).toBe('Heater off')
+  })
+
+  it('marks the heater as faulted when the machine reports a latched error', () => {
+    const subsystems = buildSubsystems(
+      view({
+        status: 'error',
+        reportedStatus: 'error',
+        telemetry: telemetry({ temperature: 210, targetTemperature: 60, heaterState: false }),
+      }),
+      NOW,
+    )
+
+    const heater = subsystems.find((s) => s.key === 'heater')
+    expect(heater?.state).toBe('fault')
+    expect(heater?.stateLabel).toBe('Fault latched')
+    expect(heater?.detail).toBe('Fault latched — heater off until cleared')
   })
 
   it('never invents a fan percentage from fanState or a bad extra value', () => {
@@ -120,7 +152,16 @@ describe('machine view telemetry honesty', () => {
     const cooling = buildSubsystems(view({ telemetry: telemetry({ fanState: false }) }), NOW)
       .find((s) => s.key === 'cooling')
     expect(cooling?.state).toBe('off')
-    expect(cooling?.detail).toBe('Fan speed not reported')
+    expect(cooling?.detail).toBe('Fan duty not reported')
+  })
+
+  it('names fan A and fan B beside the max duty when they are reported apart', () => {
+    const sample = telemetry({ fanSpeed: 80, fanSpeedA: 80, fanSpeedB: 45, fanState: true })
+    const cooling = buildSubsystems(view({ telemetry: sample }), NOW).find((s) => s.key === 'cooling')
+
+    expect(cooling?.detail).toBe(
+      '80 % commanded (A 80 %, B 45 %) · no tachometer, rotation not confirmed',
+    )
   })
 
   it('keeps an unreported motor speed unreported instead of 0 %', () => {
@@ -129,12 +170,25 @@ describe('machine view telemetry honesty', () => {
     expect(motor?.value).toBeNull()
 
     const subsystems = buildSubsystems(view(), NOW)
-    expect(subsystems.find((s) => s.key === 'motor')?.detail).toBe('Not reported')
+    expect(subsystems.find((s) => s.key === 'motor')?.detail).toBe('Commanded rate not reported')
   })
 
-  it('describes a reported motor speed as a percentage of full scale', () => {
-    const subsystems = buildSubsystems(view({ telemetry: telemetry({ motorSpeed: 42 }) }), NOW)
-    expect(subsystems.find((s) => s.key === 'motor')?.detail).toBe('42 % of full scale')
+  it('labels an open-loop motor as commanded and never claims it turns', () => {
+    const sample = telemetry({ motorSpeed: 42, motorState: true })
+
+    const motor = buildSensors(view({ telemetry: sample }), 260, NOW).find((s) => s.id === 'motor')
+    expect(motor?.label).toBe('Motor Speed (commanded)')
+    expect(motor?.statusLabel).toBe('Commanded')
+    expect(motor?.statusTone).toBe('neutral')
+
+    const subsystem = buildSubsystems(view({ telemetry: sample }), NOW).find((s) => s.key === 'motor')
+    expect(subsystem?.detail).toBe('42 % commanded · open-loop, no feedback')
+    expect(subsystem?.state).toBe('on')
+    expect(subsystem?.stateLabel).toBe('Commanded on')
+
+    // The A4988 is open-loop: no wording may assert motion or a live motor.
+    const copy = `${motor?.label} ${motor?.statusLabel} ${subsystem?.detail} ${subsystem?.stateLabel}`
+    expect(copy).not.toMatch(/applied|turning|connected|\bencoder\b/i)
   })
 
   it('keeps every unreported channel null instead of zero or off', () => {

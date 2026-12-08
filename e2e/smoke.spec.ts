@@ -69,7 +69,7 @@ test('walks every screen, the polling label and the motor-speed contract', async
   await signIn(page)
 
   // Polling is labelled polling, never "Live".
-  await expect(page.locator('.app-footer')).toContainText(/API refresh 10 s|Live/)
+  await expect(page.locator('.app-footer')).toContainText(/API refresh 3 s|Live/)
 
   for (const screen of SCREENS) {
     await page.goto(`/${screen.hash}`)

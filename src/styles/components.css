@@ -322,6 +322,44 @@
   font-weight: 600;
   color: var(--text-2);
 }
+/* Password input with a show/hide eye toggle */
+.password-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-input .input {
+  padding-right: 44px;
+}
+.password-toggle {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition:
+    color 130ms ease,
+    background-color 130ms ease;
+}
+.password-toggle:hover,
+.password-toggle:focus-visible {
+  color: var(--text-1);
+  background: var(--border);
+}
+.password-toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
 /* Search input with icon */
 .search-box {
   position: relative;

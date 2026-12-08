@@ -18,7 +18,7 @@ const ACTIVITY_ICON = {
 }
 
 export function DashboardPage() {
-  const { view, loading, error, alerts, refresh, realtimeMode } = useMachine()
+  const { view, loading, error, alerts, refresh, realtimeMode, controls } = useMachine()
 
   if (loading && !view) {
     return (
@@ -110,7 +110,16 @@ export function DashboardPage() {
           <Card>
             <CardHeader icon={<GaugeDot label="°C" />} title="Extruder Temperature" />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-              <Gauge value={temp.value} max={temp.max} display={temp.value == null ? 'Not reported' : String(Math.round(temp.value))} sublabel={temp.target == null ? 'No target reported' : `/ ${Math.round(temp.target)}°C`} />
+              <Gauge
+                value={temp.value}
+                max={temp.max}
+                display={temp.value == null ? 'Not reported' : String(Math.round(temp.value))}
+                sublabel={temp.value == null && temp.statusLabel === 'Sensor fault'
+                  ? 'sensor fault — no valid reading'
+                  : temp.target == null
+                    ? 'No target reported'
+                    : `/ ${Math.round(temp.target)}°C`}
+              />
               <div className="gauge-side">
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Target</span>
@@ -127,13 +136,13 @@ export function DashboardPage() {
           </Card>
 
           <Card>
-            <CardHeader icon={<GaugeDot label="%" />} title="Motor Speed" subtitle={`Percent of full scale · 100 % = ${MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND} steps/s`} />
+            <CardHeader icon={<GaugeDot label="%" />} title="Motor Speed (commanded)" subtitle={`Open-loop stepper (A4988, no encoder) · 100 % = ${MOTOR_SPEED_FULL_SCALE_STEPS_PER_SECOND} steps/s · turning cannot be confirmed`} />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
               <Gauge value={motor.value} min={0} max={MOTOR_SPEED_MAX_PERCENT} display={motor.value == null ? 'Not reported' : `${Math.round(motor.value)}%`} sublabel={`of ${MOTOR_SPEED_MAX_PERCENT} %`} />
               <div className="gauge-side">
                 <div className="gauge-side-item">
-                  <span className="muted" style={{ fontSize: 12.5 }}>Motor state</span>
-                  <strong>{motorState === 'unknown' ? 'Not reported' : motorState === 'on' ? 'On' : 'Off'}</strong>
+                  <span className="muted" style={{ fontSize: 12.5 }}>Commanded</span>
+                  <strong>{motorState === 'unknown' ? 'Not reported' : motorState === 'on' ? 'Commanded on' : 'Commanded off'}</strong>
                 </div>
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Status</span>
@@ -148,10 +157,12 @@ export function DashboardPage() {
           <Card>
             <CardHeader
               icon={<GaugeDot label="⏻" />}
-              title="Cooling Fan"
-              subtitle={fan.value == null
-                ? 'Command available · the machine has not reported an applied speed'
-                : 'Applied speed reported by the machine'}
+              title="Cooling fans (commanded)"
+              subtitle={
+                controls?.fanLinked === false
+                  ? 'Fan A and fan B are driven separately · no tachometer'
+                  : 'Both fans share one duty · no tachometer'
+              }
             />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
               <Gauge
@@ -164,6 +175,14 @@ export function DashboardPage() {
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Fan</span>
                   <strong>{fanState === 'unknown' ? 'Not reported' : fanState === 'on' ? 'On' : 'Off'}</strong>
+                </div>
+                <div className="gauge-side-item">
+                  <span className="muted" style={{ fontSize: 12.5 }}>Fan A</span>
+                  <strong>{telemetry?.fanSpeedA != null ? `${Math.round(telemetry.fanSpeedA)}%` : 'Not reported'}</strong>
+                </div>
+                <div className="gauge-side-item">
+                  <span className="muted" style={{ fontSize: 12.5 }}>Fan B</span>
+                  <strong>{telemetry?.fanSpeedB != null ? `${Math.round(telemetry.fanSpeedB)}%` : 'Not reported'}</strong>
                 </div>
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Filament</span>
