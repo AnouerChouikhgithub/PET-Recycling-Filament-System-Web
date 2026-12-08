@@ -64,7 +64,24 @@ describe('device ack presentation', () => {
     )
     expect(summary.rejected).toBe(true)
     expect(summary.text).toContain('rejected')
-    expect(summary.text).toContain('reason code is not exposed')
+    expect(summary.text).toContain('returned no rejection reason')
+  })
+
+  it('shows the device rejection reason verbatim when the API carries one', () => {
+    const summary = describeDeviceAck(
+      ack({
+        command: 'setFanA',
+        value: 120,
+        state: 'rejected',
+        acknowledgedAt: ago(12),
+        reason: 'value out of range',
+      }),
+      NOW,
+    )
+    expect(summary.rejected).toBe(true)
+    expect(summary.text).toContain('setFanA 120 rejected')
+    expect(summary.text).toContain('The device said: “value out of range”')
+    expect(summary.text).toContain('12s ago')
   })
 
   it('stops saying "waiting" once the command TTL has passed', () => {

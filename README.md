@@ -38,8 +38,8 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 | Screen | Route | Backend calls |
 |---|---|---|
 | Login / register | auth gate (no route) | `POST /auth/login`, `POST /auth/register`, `GET /me` on restore |
-| Dashboard | `#/dashboard` | `GET /machines`, `GET /machines/{id}/dashboard`, `GET /machines/{id}/sessions` |
-| Machine | `#/machine` | dashboard + `POST /machines/{id}/commands`; telemetry refresh via the realtime service |
+| Dashboard | `#/dashboard` | `GET /machines`, `GET /machines/{id}/dashboard`, `GET /machines/{id}/controls`, `GET /machines/{id}/sessions` — 3 s poll while visible |
+| Machine | `#/machine` | dashboard + `GET`/`PUT /machines/{id}/controls` (fan A/B + linked fans, motor speed, heater target and On/Off) + `POST /machines/{id}/commands` — 3 s poll, refreshed right after every command |
 | AI assistant | `#/agent` | `POST /agent/chat`, `DELETE /agent/conversations/{id}`, `DELETE /agent/conversations` |
 | Recycling | `#/recycling` | `GET /machines/{id}/recycling` (totals), sessions + production lists |
 | Filament | `#/filament` | `GET /machines/{id}/production` |
@@ -54,8 +54,9 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
 |---|---|---|
 | `setMotorSpeed` / telemetry `motorSpeed` | percent, 0–100 (100 % = 2500 steps/s) | 0–100 gauge, `%` unit; command input validated 1–100 whole percent |
 | Motor speed `0 %` | rejected by the firmware | reported as rejected (with the reason); Pause/Stop are offered instead |
-| `setTargetTemperature` | 20–260 °C | stated in Settings; **no temperature command UI exists yet** |
-| `setFan` | **not supported** by the Mega | not offered at all; presented as unsupported hardware |
+| `setTargetTemperature` | 20–260 °C whole degrees | Temperature target card: Apply saves the value and always dispatches `setTargetTemperature` (never starts the heater); On is disabled until a target is saved |
+| `setFan` | percent 0–100, both fans | "Speed applies to both fans" checked: one duty, `setFan` |
+| `setFanA` / `setFanB` | percent 0–100, each fan | "Speed applies to both fans" unchecked: two inputs, `setFanA` and `setFanB` (the PUT also carries `fanPercent = max(A, B)` to keep `fanSpeed` consistent) |
 | telemetry `faultCode` | Mega `FaultCode` 0–6; **absent = not reported, never 0** | named on the fault card with the “what to do” steps the backend publishes from its single `FaultCodeTable`; a missing code says “not reported” instead of assuming 0 (no fault) |
 | `deviceAcknowledged` | `false` on the immediate 202; `true` only after a real MQTT `command_ack` | rendered only when the API reports `true`; otherwise the missing channel is stated |
 | Unreported telemetry channel | absent, not `0` | “Not reported”, never `0`/`off` |
@@ -71,10 +72,15 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
   whole percent. A 0 % command is rejected by the firmware, so it is reported as
   rejected — never silently dropped and never turned into a stop on the user's
   behalf.
-* **Unsupported hardware is not offered.** Fan control (`setFan`) is rejected by
-  the Mega, so no fan control exists in the UI and the fan is presented as an
-  on/off channel with no speed. If a fan rejection ever arrives it is shown
-  verbatim rather than hidden.
+* **Commanded is not measured.** Both fans and the stepper are open-loop
+  outputs with no tachometer and no encoder. Their numbers are labelled
+  "commanded"; the UI never says a fan spins or that the motor is connected.
+  A device rejection is shown with its own reason text when the API carries
+  one, and says plainly when it does not.
+* **Each card applies on its own.** Cooling fans, stepper speed and temperature
+  target each have an Apply button and show "edited, not applied" until it is
+  pressed. Apply sends the value only — it never starts the heater or resumes
+  the motor; On/Off keep their own meaning.
 * **Totals are measured only.** PET/filament totals come from recycling records
   and production weights; a missing weight is excluded and labelled, not counted
   as zero. Bottle counts and CO₂e are explicitly estimates.
@@ -87,7 +93,8 @@ Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
   observed from the web app**. The UI says that instead of inventing one. The
   stop dialog says it cannot confirm heater or spooler state.
 * **Polling is labelled polling.** No WebSocket exists; the footer says “API
-  refresh 10 s”, never “Live”.
+  refresh 3 s”, never “Live”. The poll pauses while the tab is hidden and backs
+  off (3 s → 6 s → … → 60 s) while requests fail.
 
 ## Architecture
 
@@ -117,15 +124,16 @@ Key rules:
 * **Machine actions are guarded commands** through
   `POST /machines/{id}/commands`; the backend validates state and ranges before
   anything reaches hardware.
-* **Realtime is polling today** — `REFRESH_MS = 10_000` in
-  `src/realtime/realtimeService.ts`. A configured `VITE_REALTIME_URL` is kept as
-  a future socket target and never disables polling; `connect()` is a no-op.
+* **Realtime is polling today** — `REFRESH_MS = 3_000` in
+  `src/realtime/realtimeService.ts`, with a growing wait on errors. A configured
+  `VITE_REALTIME_URL` is kept as a future socket target and never disables
+  polling; `connect()` is a no-op.
 
 ## Data flow
 
 ```text
 Machine → Arduino Mega → ESP32 → MQTT broker → Symfony consumer → PostgreSQL
-PostgreSQL → Symfony API → this app (10 s polling)
+PostgreSQL → Symfony API → this app (3 s polling)
 Commands: browser → Symfony (guard → audit → MQTT) → ESP32 → Mega → machine
 ```
 
@@ -144,7 +152,7 @@ the device simulator (2026-12-01); it has never run against real hardware.
 | Auth screens + session restore | Implemented |
 | Dashboard, machine, recycling, filament, impact, history, settings | Implemented |
 | Null/stale telemetry handling and percent motor speed | Implemented (unit tests + a verified browser walk against the real API) |
-| Guarded command UI with honest feedback states | Implemented for session + motor-speed commands; a device ack/device rejection is not exposed by the API, so it is reported as unobservable |
+| Guarded command UI with honest feedback states | Implemented for session, fan A/B, motor-speed and heater-target commands; a device ack/rejection is stored and shown with its age, and says so when the API carries no reason |
 | Real-backend verification of the screens | **Verified 2026-12-01** — Symfony backend + `bin/device-simulator.php` on loopback; all eight screens loaded, seven with real API data and the assistant with the backend's `AGENT_DISABLED` |
 | AI assistant screen (non-streaming, explicit retry) | Prepared — mocked API tests only; no live provider |
 | Realtime transport | Future — 10 s polling is implemented and labelled |
@@ -175,12 +183,12 @@ placeholders.
 ```bash
 npm ci               # lockfile install (must succeed — CI runs it)
 npm run typecheck    # tsc --noEmit
-npm test             # vitest run: 10 files / 115 tests
+npm test             # vitest run: 14 files / 163 tests
 npm run build        # vite build (verifies bundling)
 npm run test:e2e     # Playwright, needs a dev server on 127.0.0.1:5173
 ```
 
-Latest results (2026-12-01): typecheck passes, **115 tests in 10 files pass**,
+Latest results (2026-12-08): typecheck passes, **163 tests in 14 files pass**,
 build succeeds, `npm ci` succeeds. Tests stub `fetch` and never touch the
 network; there is no lint step. CI (`.github/workflows/ci.yml`) runs Node 24 +
 npm 11, `npm ci`, typecheck, tests and build. The browser smoke test
@@ -204,6 +212,15 @@ npm 11, `npm ci`, typecheck, tests and build. The browser smoke test
   `setMotorSpeed 0` and `setFan 80` were accepted by the API (202,
   `deviceAcknowledged: false`) and rejected by the device
   (`ack_status = rejected` on the audit row).
+* **Fan A/B controls, 2026-12-08:** checked in Chrome against a temporary
+  contract-shaped test API (outside the repo, no hardware): the three Apply
+  buttons, the "Speed applies to both fans" checkbox (one input), the two
+  inputs when unchecked, the "edited, not applied" line, the PUT body
+  (`fanLinked: false, fanAPercent: 80, fanBPercent: 45, fanPercent: 80`), the
+  fan A/B acks with age, the disabled heater On with its reason, and fan A/B on
+  the Home dashboard; both themes rendered. The local backend could not be used
+  for this check: its new fan columns exist in the entity but the migration is
+  not applied, so every machine call returns `500`.
 * **Still not observable from the web app:** the `acknowledged` feedback
   phase, because the 202 always reports `deviceAcknowledged: false` and no
   endpoint returns the audit row; a live assistant answer, because that backend
@@ -296,7 +313,7 @@ reported; there is no automated screenshot export command.
 | Gauges show “Not reported” | No fresh telemetry | Expected; the device has not reported, or the sample is stale |
 | `deviceAcknowledged` is always `false` | The immediate 202 never carries an ack, and no endpoint returns the audit row | Expected; confirm the result from fresh telemetry |
 | Motor speed gauge shows “Not reported” | The current hardware does not publish `motorSpeed` | Expected; the channel is accepted and stored but not reported yet |
-| Fan control is missing | `setFan` is rejected by the Mega | Expected; fan control is deliberately not offered |
+| Fan A and fan B fields are missing | "Speed applies to both fans" is checked | Uncheck it to drive the fans separately |
 
 ## Related repositories
 

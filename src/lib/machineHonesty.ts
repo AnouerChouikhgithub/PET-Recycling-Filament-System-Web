@@ -183,8 +183,15 @@ export function describeDeviceAck(
   }
 
   if (ack.state === 'rejected') {
+    // The device's own text is shown when the backend carries it. When it does
+    // not, say that — never guess a cause.
+    const reason =
+      typeof ack.reason === 'string' && ack.reason.trim() !== ''
+        ? `The device said: “${ack.reason.trim()}” · ${ackAge}.`
+        : `The API returned no rejection reason for this command · ${ackAge}.`
+
     return {
-      text: `Device ack: ${ack.command}${value} rejected · ${ackAge}${ackStale ? ' (stale)' : ''}. The device's reason code is not exposed by the API yet.`,
+      text: `Device ack: ${ack.command}${value} rejected. ${reason}`,
       rejected: true,
       stale: ackStale,
     }

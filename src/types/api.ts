@@ -39,7 +39,12 @@ export type MachineCommandType =
   | 'stop'
   | 'setTargetTemperature'
   | 'setMotorSpeed'
+  /** Both fans at one duty (fanLinked true). */
   | 'setFan'
+  /** Fan A alone (fanLinked false). */
+  | 'setFanA'
+  /** Fan B alone (fanLinked false). */
+  | 'setFanB'
 
 export interface User {
   id: string
@@ -87,13 +92,25 @@ export interface MachineControlAck {
   state: MachineCommandAckState
   sentAt: string
   acknowledgedAt: string | null
+  /**
+   * The device's own rejection text, when the backend carries one.
+   * null/absent = the API did not expose a reason (say so, never guess).
+   */
+  reason?: string | null
 }
 
 /** What the machine last REPORTED (telemetry) — never what was clicked. */
 export interface MachineControlApplied {
   machineStatus: string
-  /** Applied fan duty at the Mega, percent; null = not reported. */
+  /**
+   * Applied fan duty at the Mega, percent; null = not reported.
+   * Linked fans: the single duty. Unlinked: the higher of A and B (fanSpeed).
+   */
   fanPercent: number | null
+  /** Applied duty of fan A, percent; null = not reported. */
+  fanAPercent: number | null
+  /** Applied duty of fan B, percent; null = not reported. */
+  fanBPercent: number | null
   /** Applied motor speed, percent; null = not reported. */
   motorPercent: number | null
   temperatureC: number | null
@@ -123,10 +140,19 @@ export interface MachineControls {
   fanOn: boolean
   motorOn: boolean
   heaterOn: boolean
+  /**
+   * True = one duty drives both fans (setFan). False = fan A and fan B are
+   * saved and dispatched separately (setFanA / setFanB). Default true.
+   */
+  fanLinked: boolean
   /** Desired heater target in °C; null = none set. */
   targetTemperatureC: number | null
   /** Desired cooling fan duty in percent (0–100); null = none set. */
   fanPercent: number | null
+  /** Desired duty of fan A, percent; null = none set. */
+  fanAPercent: number | null
+  /** Desired duty of fan B, percent; null = none set. */
+  fanBPercent: number | null
   /** Desired stepper speed in percent of full scale (1–100); null = none set. */
   motorSpeed: number | null
   /** Desired stepper travel in steps (reserved for the move-N-steps work). */
@@ -141,7 +167,18 @@ export interface MachineControls {
 
 /** Partial update accepted by PUT /api/machines/{id}/controls. */
 export type MachineControlsPatch = Partial<
-  Pick<MachineControls, 'fanOn' | 'motorOn' | 'heaterOn' | 'targetTemperatureC' | 'fanPercent' | 'motorSpeed'>
+  Pick<
+    MachineControls,
+    | 'fanOn'
+    | 'motorOn'
+    | 'heaterOn'
+    | 'fanLinked'
+    | 'targetTemperatureC'
+    | 'fanPercent'
+    | 'fanAPercent'
+    | 'fanBPercent'
+    | 'motorSpeed'
+  >
 >
 
 /**
@@ -164,8 +201,15 @@ export interface MachineTelemetry {
   motorState: boolean | null
   motorSpeed: number | null
   fanState: boolean | null
-  /** Applied fan duty in percent (0-100); null = not reported. */
+  /**
+   * Applied fan duty in percent (0-100); null = not reported.
+   * Contract: this is max(fanSpeedA, fanSpeedB) — the fans keep one field too.
+   */
   fanSpeed: number | null
+  /** Applied duty of fan A, percent; null = not reported. */
+  fanSpeedA: number | null
+  /** Applied duty of fan B, percent; null = not reported. */
+  fanSpeedB: number | null
   /** Mega FaultCode 0-6; null = the device did not report a code (never 0). */
   faultCode: number | null
   /** The table entry for `faultCode`; null = nothing reported. */

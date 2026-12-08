@@ -38,7 +38,7 @@ export function ConnPill({
           {connected ? 'Connected' : 'Offline'}{machineName ? ` · ${machineName}` : ''}
         </div>
         <div className="conn-pill-sub">
-          {transport === 'polling' ? 'API refresh · 10 s' : transport === 'websocket' ? 'Live stream' : 'Via 3awedlou API'}
+          {transport === 'polling' ? 'API refresh · 3 s' : transport === 'websocket' ? 'Live stream' : 'Via 3awedlou API'}
         </div>
       </div>
     </div>

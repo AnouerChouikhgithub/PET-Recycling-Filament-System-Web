@@ -45,7 +45,7 @@ function validateWholeNumber(raw: string, { min, max, subject, unit }: WholeNumb
   const text = raw.trim()
 
   if (text === '') {
-    return { ok: false, message: `Enter ${subject.toLowerCase().replace(/^the /, 'a value for the ')} between ${min} and ${max} ${unit}.` }
+    return { ok: false, message: `Enter ${subject.replace(/^The /, 'a value for the ')} between ${min} and ${max} ${unit}.` }
   }
   if (!/^[+-]?\d+(\.\d+)?$/.test(text)) {
     return { ok: false, message: `${subject} must be a number between ${min} and ${max} ${unit}.` }
@@ -69,6 +69,16 @@ export function validateTargetTemperature(raw: string): ControlValueValidation {
 
 export function validateFanPercent(raw: string): ControlValueValidation {
   return validateWholeNumber(raw, { min: FAN_MIN_PERCENT, max: FAN_MAX_PERCENT, subject: 'The fan duty', unit: '%' })
+}
+
+/** Fan A alone, when "Speed applies to both fans" is unchecked. */
+export function validateFanAPercent(raw: string): ControlValueValidation {
+  return validateWholeNumber(raw, { min: FAN_MIN_PERCENT, max: FAN_MAX_PERCENT, subject: 'The fan A duty', unit: '%' })
+}
+
+/** Fan B alone, when "Speed applies to both fans" is unchecked. */
+export function validateFanBPercent(raw: string): ControlValueValidation {
+  return validateWholeNumber(raw, { min: FAN_MIN_PERCENT, max: FAN_MAX_PERCENT, subject: 'The fan B duty', unit: '%' })
 }
 
 export function validateMotorSpeed(raw: string): ControlValueValidation {

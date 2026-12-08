@@ -48,6 +48,10 @@ import type {
   MachineTelemetry,
 } from '../types/api'
 
+/** Same cadence as the dashboard poll; backs off on errors, pauses when hidden. */
+const CONTROLS_REFRESH_MS = 3_000
+const CONTROLS_MAX_REFRESH_MS = 60_000
+
 /**
  * UI view model kept compatible with the existing pages (sensors/subsystems
  * cards). Derived from the API dashboard payload — never fabricated.
@@ -132,6 +136,13 @@ const Ctx = createContext<MachineCtx | null>(null)
 const deviation = (value: number, ref: number) =>
   Math.abs(value - ref) / Math.max(1, Math.abs(ref))
 
+/** Fan A and fan B were reported separately: name both next to the max duty. */
+function bothFanDuties(sample: MachineTelemetry | null): string {
+  if (!sample) return ''
+  if (sample.fanSpeedA == null || sample.fanSpeedB == null) return ''
+  return ` (A ${Math.round(sample.fanSpeedA)} %, B ${Math.round(sample.fanSpeedB)} %)`
+}
+
 /** Build the sensor cards from fresh, reported telemetry and history. */
 export function buildSensors(view: MachineDashboardView, maxTempC: number, now = Date.now()): SensorReading[] {
   const sample = view.telemetry
@@ -213,7 +224,7 @@ export function buildSensors(view: MachineDashboardView, maxTempC: number, now =
       // a separate boolean, so a missing percentage is never inferred from it.
       // This is the COMMANDED duty the Mega applied after its safety floor.
       // The fans have no tachometer, so nothing here proves they spin.
-      label: 'Cooling Fan (commanded duty)',
+      label: 'Cooling fans (max commanded)',
       unit: '%',
       value: fanPercent,
       valueText: fanPercent === null ? 'Not reported' : undefined,
@@ -296,9 +307,9 @@ export function buildSubsystems(view: MachineDashboardView, now = Date.now()): S
       // telemetry only, never from a command the app sent.
       detail: t == null
         ? 'No fresh telemetry'
-                  : fanPercent == null
+        : fanPercent == null
           ? 'Fan duty not reported'
-          : `${fanPercent} % commanded · no tachometer, rotation not confirmed`,
+          : `${fanPercent} % commanded${bothFanDuties(t)} · no tachometer, rotation not confirmed`,
       state: reported(t?.fanState),
     },
     {
@@ -397,17 +408,61 @@ export function MachineProvider({ children }: { children: ReactNode }) {
   }, [selectedId])
 
   /* Control state carries the device ack and applied telemetry, so it has to
-   * be re-read on the same cadence as the dashboard — otherwise a tile would
-   * keep showing "pending" long after the machine acknowledged the command. */
+   * be re-read on the same 3 s cadence as the dashboard — otherwise a tile
+   * would keep showing "pending" long after the machine acknowledged the
+   * command. A hidden tab does no work (and refreshes immediately on return);
+   * a failing request backs off instead of retrying every 3 s. */
   useEffect(() => {
     if (!selectedId) return
     const id = selectedId
-    const timer = window.setInterval(() => {
-      void loadControls(id)
-    }, 5000)
+    let stopped = false
+    let timer: number | null = null
+    let failures = 0
 
-    return () => window.clearInterval(timer)
-  }, [selectedId, loadControls])
+    const clear = (): void => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const tick = async (): Promise<void> => {
+      if (stopped || document.hidden) return
+      try {
+        const next = await machinesApi.controls(id)
+        if (stopped) return
+        failures = 0
+        setControls(next)
+      } catch {
+        if (stopped) return
+        // Keep the last known state: a hiccup must not blank the tiles.
+        failures = Math.min(failures + 1, 5)
+      }
+      if (stopped) return
+      clear()
+      timer = window.setTimeout(() => void tick(), Math.min(CONTROLS_REFRESH_MS * 2 ** failures, CONTROLS_MAX_REFRESH_MS))
+    }
+
+    const onVisibility = (): void => {
+      if (stopped) return
+      if (document.hidden) {
+        clear()
+        return
+      }
+      failures = 0
+      clear()
+      void tick()
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    void tick()
+
+    return () => {
+      stopped = true
+      clear()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [selectedId])
 
   const refresh = useCallback(() => {
     const id = selectedRef.current
@@ -450,9 +505,12 @@ export function MachineProvider({ children }: { children: ReactNode }) {
       if (!id) throw new Error('No machine is selected.')
       const result = await sendMachineCommand(id, command, value)
       refreshDashboard(id)
+      // The ack and the applied values changed with this command: re-read now
+      // instead of waiting for the next poll tick.
+      void loadControls(id)
       return result
     },
-    [refreshDashboard],
+    [loadControls, refreshDashboard],
   )
 
   const view: MachineView | null = useMemo(() => {

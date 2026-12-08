@@ -18,7 +18,7 @@ const ACTIVITY_ICON = {
 }
 
 export function DashboardPage() {
-  const { view, loading, error, alerts, refresh, realtimeMode } = useMachine()
+  const { view, loading, error, alerts, refresh, realtimeMode, controls } = useMachine()
 
   if (loading && !view) {
     return (
@@ -157,10 +157,12 @@ export function DashboardPage() {
           <Card>
             <CardHeader
               icon={<GaugeDot label="⏻" />}
-              title="Cooling Fan"
-              subtitle={fan.value == null
-                ? 'Command available · the machine has not reported an applied speed'
-                : 'Applied speed reported by the machine'}
+              title="Cooling fans (commanded)"
+              subtitle={
+                controls?.fanLinked === false
+                  ? 'Fan A and fan B are driven separately · no tachometer'
+                  : 'Both fans share one duty · no tachometer'
+              }
             />
             <div className="card-body" style={{ display: 'flex', gap: 16, alignItems: 'center', justifyContent: 'center' }}>
               <Gauge
@@ -173,6 +175,14 @@ export function DashboardPage() {
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Fan</span>
                   <strong>{fanState === 'unknown' ? 'Not reported' : fanState === 'on' ? 'On' : 'Off'}</strong>
+                </div>
+                <div className="gauge-side-item">
+                  <span className="muted" style={{ fontSize: 12.5 }}>Fan A</span>
+                  <strong>{telemetry?.fanSpeedA != null ? `${Math.round(telemetry.fanSpeedA)}%` : 'Not reported'}</strong>
+                </div>
+                <div className="gauge-side-item">
+                  <span className="muted" style={{ fontSize: 12.5 }}>Fan B</span>
+                  <strong>{telemetry?.fanSpeedB != null ? `${Math.round(telemetry.fanSpeedB)}%` : 'Not reported'}</strong>
                 </div>
                 <div className="gauge-side-item">
                   <span className="muted" style={{ fontSize: 12.5 }}>Filament</span>

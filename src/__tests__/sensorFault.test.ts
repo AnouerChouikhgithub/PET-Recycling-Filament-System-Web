@@ -20,6 +20,8 @@ function telemetry(overrides: Partial<MachineTelemetry> = {}): MachineTelemetry 
     motorSpeed: 0,
     fanState: true,
     fanSpeed: 100,
+    fanSpeedA: 100,
+    fanSpeedB: 100,
     faultCode: null,
     fault: null,
     filamentSpeed: null,

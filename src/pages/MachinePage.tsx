@@ -36,10 +36,10 @@ import {
   MOTOR_SPEED_MIN_PERCENT,
   TARGET_TEMPERATURE_MAX_C,
   TARGET_TEMPERATURE_MIN_C,
-  validateFanPercent,
   validateMotorSpeed,
   validateTargetTemperature,
 } from '../lib/machineControls'
+import { buildFanPatch, isFanDraftDirty } from '../lib/fanControl'
 import type { MachineCommandType, MachineControls, MachineControlsPatch } from '../types/api'
 
 const SUB_ICON = {
@@ -69,7 +69,11 @@ export function MachinePage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [targetInput, setTargetInput] = useState('')
   const [targetError, setTargetError] = useState<string | null>(null)
+  /** "Speed applies to both fans" — one duty, or fan A and fan B apart. */
+  const [fanLinked, setFanLinked] = useState(true)
   const [fanInput, setFanInput] = useState('')
+  const [fanAInput, setFanAInput] = useState('')
+  const [fanBInput, setFanBInput] = useState('')
   const [fanError, setFanError] = useState<string | null>(null)
   const [speedInput, setSpeedInput] = useState('')
   const [speedError, setSpeedError] = useState<string | null>(null)
@@ -104,9 +108,23 @@ export function MachinePage() {
     if (controls?.targetTemperatureC != null) setTargetInput(String(controls.targetTemperatureC))
   }, [controls?.targetTemperatureC])
 
+  /* The fans follow the saved mode: one duty when linked, A and B apart when
+   * not. The values refresh from every poll, so the tile never shows a save
+   * the backend has already replaced. */
   useEffect(() => {
+    if (controls) setFanLinked(controls.fanLinked ?? true)
+  }, [controls?.fanLinked])
+
+  useEffect(() => {
+    if (controls?.fanLinked === false) return
     if (controls?.fanPercent != null) setFanInput(String(controls.fanPercent))
-  }, [controls?.fanPercent])
+  }, [controls?.fanLinked, controls?.fanPercent])
+
+  useEffect(() => {
+    if (controls?.fanLinked !== false) return
+    if (controls.fanAPercent != null) setFanAInput(String(controls.fanAPercent))
+    if (controls.fanBPercent != null) setFanBInput(String(controls.fanBPercent))
+  }, [controls?.fanLinked, controls?.fanAPercent, controls?.fanBPercent])
 
   useEffect(() => {
     if (controls?.motorSpeed != null) setSpeedInput(String(controls.motorSpeed))
@@ -116,6 +134,9 @@ export function MachinePage() {
   useEffect(() => {
     setTargetInput('')
     setFanInput('')
+    setFanAInput('')
+    setFanBInput('')
+    setFanLinked(true)
     setSpeedInput('')
     setTargetError(null)
     setFanError(null)
@@ -124,7 +145,8 @@ export function MachinePage() {
 
   /* An edited value that was never applied is visible and survives a reload prompt. */
   const targetDirty = isDraftDirty(targetInput, controls?.targetTemperatureC)
-  const fanDirty = isDraftDirty(fanInput, controls?.fanPercent)
+  const fanDraft = { linked: fanLinked, fanPercent: fanInput, fanAPercent: fanAInput, fanBPercent: fanBInput }
+  const fanDirty = isFanDraftDirty(fanDraft, controls)
   const speedDirty = isDraftDirty(speedInput, controls?.motorSpeed)
   useEffect(() => {
     if (!targetDirty && !fanDirty && !speedDirty) return
@@ -141,7 +163,11 @@ export function MachinePage() {
   const unsentDrafts = useRef<string[]>([])
   useEffect(() => {
     unsentDrafts.current = [
-      fanDirty ? `${fanInput.trim()} % fan duty` : null,
+      fanDirty
+        ? fanLinked
+          ? `${fanInput.trim()} % fan duty`
+          : `${fanAInput.trim()} % fan A, ${fanBInput.trim()} % fan B`
+        : null,
       speedDirty ? `${speedInput.trim()} % motor speed` : null,
       targetDirty ? `${targetInput.trim()} °C target` : null,
     ].filter((entry): entry is string => entry !== null)
@@ -210,6 +236,11 @@ export function MachinePage() {
     }
   }
 
+  /**
+   * Apply sends the VALUE only (shared contract): a temperature apply always
+   * dispatches setTargetTemperature and never starts the heater, and a speed
+   * apply never resumes the motor. On/Off are separate buttons.
+   */
   const applyHeaterTarget = async (): Promise<void> => {
     const parsed = validateTargetTemperature(targetInput)
     if (!parsed.ok) {
@@ -217,17 +248,17 @@ export function MachinePage() {
       return
     }
     setTargetError(null)
-    await saveControl('heater', { heaterOn: true, targetTemperatureC: parsed.value })
+    await saveControl('heater', { targetTemperatureC: parsed.value })
   }
 
   const applyFan = async (): Promise<void> => {
-    const parsed = validateFanPercent(fanInput)
+    const parsed = buildFanPatch(fanDraft)
     if (!parsed.ok) {
       setFanError(parsed.message)
       return
     }
     setFanError(null)
-    await saveControl('fan', { fanOn: true, fanPercent: parsed.value })
+    await saveControl('fan', parsed.patch)
   }
 
   const applyMotorSpeed = async (): Promise<void> => {
@@ -237,7 +268,29 @@ export function MachinePage() {
       return
     }
     setSpeedError(null)
-    await saveControl('motor', { motorOn: true, motorSpeed: parsed.value })
+    await saveControl('motor', { motorSpeed: parsed.value })
+  }
+
+  /** Heater On means start, so it needs a saved target first. */
+  const heaterOn = (): void => {
+    if (controls?.targetTemperatureC == null) {
+      setTargetError('Save a target temperature first: type it, press Apply, then press On. The heater has no setpoint yet.')
+      return
+    }
+    void saveControl('heater', { heaterOn: true })
+  }
+
+  /** Switching the fans apart seeds both fields from the linked duty. */
+  const toggleFanLink = (next: boolean): void => {
+    setFanLinked(next)
+    if (next) return
+    const seed = fanInput.trim() !== ''
+      ? fanInput.trim()
+      : controls?.fanPercent != null
+        ? String(controls.fanPercent)
+        : ''
+    if (fanAInput.trim() === '') setFanAInput(seed)
+    if (fanBInput.trim() === '') setFanBInput(seed)
   }
 
   const pause = () => sendGuarded('pause', 'pause')
@@ -250,6 +303,8 @@ export function MachinePage() {
   /** An Off switch never applies the number typed in its field — say so. */
   const discarded = (what: string, raw: string): string | undefined =>
     raw.trim() === '' ? undefined : `The ${what} you typed (${raw.trim()}) was NOT sent — Off only switches the output off.`
+
+  const fanOn = (): void => void saveControl('fan', { fanOn: true })
 
   const fanOff = (): void => {
     const note = fanDirty ? discarded('fan duty in per cent', fanInput) : undefined
@@ -314,6 +369,15 @@ export function MachinePage() {
   const applied = controls?.applied ?? null
   const appliedAt = applied?.sampledAt ? ` · ${timeAgo(applied.sampledAt)}` : ''
   const ackOf = (command: MachineCommandType) => describeDeviceAck(controls?.acks?.[command])
+  /** Two separate fans never repeat the same "nothing sent" sentence twice. */
+  const fanAckText = ((): string => {
+    if (fanLinked) return ackOf('setFan').text
+    const fanA = ackOf('setFanA')
+    const fanB = ackOf('setFanB')
+    return fanA.text === fanB.text
+      ? 'No command sent to the device for fan A or fan B yet.'
+      : `${fanA.text} ${fanB.text}`
+  })()
   const telemetryState = telemetryBadge(telemetry?.recordedAt ?? null)
   const mismatch = setpointMismatch(controls?.targetTemperatureC ?? null, applied?.targetTemperatureC ?? null)
   /* The device's own code, named by the backend's one code-to-text table. */
@@ -623,29 +687,89 @@ export function MachinePage() {
                     <div className="subsystem-tile-title">Cooling fans</div>
                     <div className="muted" style={{ fontSize: 12.5 }}>
                       {controls
-                        ? `${controls.fanOn ? 'Saved: on' : 'Saved: off'}${controls.fanPercent != null ? ` · ${controls.fanPercent} %` : ''}`
+                        ? `${controls.fanOn ? 'Saved: on' : 'Saved: off'} · ${
+                            controls.fanLinked ?? true
+                              ? controls.fanPercent != null ? `${controls.fanPercent} % on both fans` : 'no duty saved'
+                              : `A ${controls.fanAPercent ?? '—'} % · B ${controls.fanBPercent ?? '—'} %`
+                          }`
                         : 'Not loaded'}
                     </div>
                   </div>
                 </div>
-                <div className="field">
-                  <label className="field-label" htmlFor="fan-percent">Cooling (%)</label>
+
+                <label
+                  className="row"
+                  htmlFor="fan-linked"
+                  style={{ gap: 8, alignItems: 'center', fontSize: 13, cursor: controlsBusy ? 'default' : 'pointer' }}
+                >
                   <input
-                    id="fan-percent"
-                    className="input"
-                    type="number"
-                    inputMode="numeric"
-                    min={FAN_MIN_PERCENT}
-                    max={FAN_MAX_PERCENT}
-                    step={1}
-                    placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
-                    value={fanInput}
-                    onChange={(e) => setFanInput(e.target.value)}
+                    id="fan-linked"
+                    type="checkbox"
+                    checked={fanLinked}
+                    disabled={controlsBusy}
+                    onChange={(e) => toggleFanLink(e.target.checked)}
                   />
-                </div>
+                  <span>Speed applies to both fans</span>
+                </label>
+
+                {fanLinked ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor="fan-percent">Cooling (%)</label>
+                    <input
+                      id="fan-percent"
+                      className="input"
+                      type="number"
+                      inputMode="numeric"
+                      min={FAN_MIN_PERCENT}
+                      max={FAN_MAX_PERCENT}
+                      step={1}
+                      placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                      value={fanInput}
+                      onChange={(e) => setFanInput(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
+                    <div className="field" style={{ flex: 1, minWidth: 0 }}>
+                      <label className="field-label" htmlFor="fan-a-percent">Fan A (%)</label>
+                      <input
+                        id="fan-a-percent"
+                        className="input"
+                        type="number"
+                        inputMode="numeric"
+                        min={FAN_MIN_PERCENT}
+                        max={FAN_MAX_PERCENT}
+                        step={1}
+                        placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                        value={fanAInput}
+                        onChange={(e) => setFanAInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ flex: 1, minWidth: 0 }}>
+                      <label className="field-label" htmlFor="fan-b-percent">Fan B (%)</label>
+                      <input
+                        id="fan-b-percent"
+                        className="input"
+                        type="number"
+                        inputMode="numeric"
+                        min={FAN_MIN_PERCENT}
+                        max={FAN_MAX_PERCENT}
+                        step={1}
+                        placeholder={`${FAN_MIN_PERCENT}–${FAN_MAX_PERCENT}`}
+                        value={fanBInput}
+                        onChange={(e) => setFanBInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {fanDirty && (
-                  <div className="muted" style={{ fontSize: 12, color: 'var(--warning)' }}>
-                    Edited — not applied. Press On to send {fanInput.trim()} %.
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to send{' '}
+                    {fanLinked
+                      ? `${fanInput.trim() || '—'} % to both fans`
+                      : `A ${fanAInput.trim() || '—'} % and B ${fanBInput.trim() || '—'} %`}
+                    .
                   </div>
                 )}
                 {fanError && (
@@ -654,13 +778,16 @@ export function MachinePage() {
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyFan()} disabled={controlsBusy}>
+                    {pendingControl === 'fan' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.fanOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyFan()}
+                    onClick={fanOn}
                     disabled={controlsBusy}
                   >
-                    {pendingControl === 'fan' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
@@ -671,14 +798,31 @@ export function MachinePage() {
                     Off
                   </Button>
                 </div>
-                <div className={ackOf('setFan').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
-                  {applied?.fanPercent != null
-                    ? `Commanded duty at the Mega: ${applied.fanPercent} %${appliedAt}`
-                    : 'Commanded fan duty not reported'}
+                <div
+                  className={
+                    ackOf('setFanA').rejected || ackOf('setFanB').rejected || ackOf('setFan').rejected
+                      ? 'alert-banner alert-banner--error'
+                      : 'muted'
+                  }
+                  style={{ fontSize: 12, lineHeight: 1.5 }}
+                >
+                  {fanLinked ? (
+                    <>
+                      {applied?.fanPercent != null
+                        ? `Applied duty reported by the machine: ${applied.fanPercent} %${appliedAt}`
+                        : 'Applied fan duty not reported'}
+                    </>
+                  ) : (
+                    <>
+                      {`Applied fan A: ${applied?.fanAPercent != null ? `${applied.fanAPercent} %` : 'not reported'} · `}
+                      {`Applied fan B: ${applied?.fanBPercent != null ? `${applied.fanBPercent} %` : 'not reported'}${appliedAt}`}
+                    </>
+                  )}
                   <br />
-                  The fans have no tachometer: this is the duty the Mega commands, not proof that they spin.
+                  Commanded duty — the fans have no tachometer, so this is the duty the Mega commands, not
+                  proof that they spin.
                   <br />
-                  {ackOf('setFan').text}
+                  {fanAckText}
                 </div>
               </div>
 
@@ -711,8 +855,8 @@ export function MachinePage() {
                   />
                 </div>
                 {speedDirty && (
-                  <div className="muted" style={{ fontSize: 12, color: 'var(--warning)' }}>
-                    Edited — not applied. Press On to send {speedInput.trim()} %.
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to send {speedInput.trim()} %.
                   </div>
                 )}
                 {speedError && (
@@ -721,13 +865,16 @@ export function MachinePage() {
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyMotorSpeed()} disabled={controlsBusy}>
+                    {pendingControl === 'motor' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.motorOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyMotorSpeed()}
+                    onClick={() => void saveControl('motor', { motorOn: true })}
                     disabled={controlsBusy}
                   >
-                    {pendingControl === 'motor' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
@@ -781,8 +928,8 @@ export function MachinePage() {
                   />
                 </div>
                 {targetDirty && (
-                  <div className="muted" style={{ fontSize: 12, color: 'var(--warning)' }}>
-                    Edited — not applied. Press On to send {targetInput.trim()} °C.
+                  <div className="muted" role="status" style={{ fontSize: 12, color: 'var(--warning)' }}>
+                    Edited — not applied. Press Apply to save {targetInput.trim() || '—'} °C.
                   </div>
                 )}
                 {targetError && (
@@ -791,13 +938,17 @@ export function MachinePage() {
                   </div>
                 )}
                 <div className="row" style={{ gap: 8 }}>
+                  <Button size="sm" onClick={() => void applyHeaterTarget()} disabled={controlsBusy}>
+                    {pendingControl === 'heater' ? 'Applying…' : 'Apply'}
+                  </Button>
                   <Button
                     size="sm"
                     variant={controls?.heaterOn ? 'primary' : 'secondary'}
-                    onClick={() => void applyHeaterTarget()}
-                    disabled={controlsBusy}
+                    onClick={heaterOn}
+                    disabled={controlsBusy || controls?.targetTemperatureC == null}
+                    aria-describedby={controls?.targetTemperatureC == null ? 'heater-on-reason' : undefined}
                   >
-                    {pendingControl === 'heater' ? 'Saving…' : 'On'}
+                    On
                   </Button>
                   <Button
                     size="sm"
@@ -808,19 +959,27 @@ export function MachinePage() {
                     Off
                   </Button>
                 </div>
+                {controls?.targetTemperatureC == null && (
+                  <div className="muted" id="heater-on-reason" style={{ fontSize: 12 }}>
+                    On is disabled until a target temperature is saved. Press Apply to save the target,
+                    then On starts the heater.
+                  </div>
+                )}
                 {mismatch && (
                   <div className="alert-banner alert-banner--warning" role="alert">
                     <WarningIcon size={18} />
                     <span>
                       Saved <strong>{mismatch.savedC} °C</strong>, but the machine reports{' '}
                       <strong>{mismatch.reportedC} °C</strong>. A Mega restart resets its target to the
-                      default 245 °C — press On to re-apply.
+                      default 245 °C — press Apply to re-send the saved target.
                     </span>
                   </div>
                 )}
                 <div className={ackOf('setTargetTemperature').rejected ? 'alert-banner alert-banner--error' : 'muted'} style={{ fontSize: 12, lineHeight: 1.5 }}>
                   {applied?.temperatureC != null
-                    ? `Reads ${applied.temperatureC} °C · reported target ${applied.targetTemperatureC ?? '—'} °C${appliedAt}`
+                    ? `Reads ${applied.temperatureC} °C · machine target ${
+                        applied.targetTemperatureC != null ? `${applied.targetTemperatureC} °C` : 'not reported'
+                      }${appliedAt}`
                     : 'Temperature not reported'}
                   <br />
                   {ackOf('setTargetTemperature').text}

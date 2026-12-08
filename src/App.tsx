@@ -177,7 +177,7 @@ function Shell() {
             <span>
               3awedlou · Plastic today. A brighter tomorrow. ·{' '}
               {import.meta.env.VITE_ENVIRONMENT === 'production' ? 'Production' : 'Development'} ·{' '}
-              {realtimeService.mode === 'polling' ? 'API refresh 10 s' : 'Live'} ·{' '}
+              {realtimeService.mode === 'polling' ? 'API refresh 3 s' : 'Live'} ·{' '}
               {formatTime(new Date().toISOString())}
             </span>
             <span className="row" style={{ gap: 10 }}>

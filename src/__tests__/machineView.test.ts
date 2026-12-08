@@ -16,6 +16,8 @@ function telemetry(overrides: Partial<MachineTelemetry> = {}): MachineTelemetry 
     motorSpeed: null,
     fanState: null,
     fanSpeed: null,
+    fanSpeedA: null,
+    fanSpeedB: null,
     faultCode: null,
     fault: null,
     filamentSpeed: null,
@@ -151,6 +153,15 @@ describe('machine view telemetry honesty', () => {
       .find((s) => s.key === 'cooling')
     expect(cooling?.state).toBe('off')
     expect(cooling?.detail).toBe('Fan duty not reported')
+  })
+
+  it('names fan A and fan B beside the max duty when they are reported apart', () => {
+    const sample = telemetry({ fanSpeed: 80, fanSpeedA: 80, fanSpeedB: 45, fanState: true })
+    const cooling = buildSubsystems(view({ telemetry: sample }), NOW).find((s) => s.key === 'cooling')
+
+    expect(cooling?.detail).toBe(
+      '80 % commanded (A 80 %, B 45 %) · no tachometer, rotation not confirmed',
+    )
   })
 
   it('keeps an unreported motor speed unreported instead of 0 %', () => {
