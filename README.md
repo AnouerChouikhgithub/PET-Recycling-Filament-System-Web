@@ -7,6 +7,9 @@ system in `src/styles` (brand green identity). It talks to the same Symfony
 backend as the mobile app: one API, one JWT scheme, one contract (the backend
 README is the contract).
 
+Repository map and the honest state of every part:
+[https://github.com/AnouerChouikhgithub/pet-recycling-filament-system/blob/main/docs/PROJECT-OVERVIEW.md](https://github.com/AnouerChouikhgithub/pet-recycling-filament-system/blob/main/docs/PROJECT-OVERVIEW.md).
+
 ## Run it
 
 1. Start the Symfony backend (`../PET-Recycling-Filament-System-Backend/README.md`)
@@ -21,8 +24,9 @@ README is the contract).
 
 3. `npm ci && npm run dev` → http://localhost:5173
 
-Dev accounts come from backend fixtures (dev only): `anouer@3awedlou.app` /
-`3awedlou-dev`.
+Dev accounts come from the backend **demo fixtures** (development only).
+The fixture load takes their password from `DEV_FIXTURE_PASSWORD`; no password
+lives in any repository. The backend must point at `db_3awedlou_demo`.
 
 | Command | What it does |
 |---|---|
@@ -277,16 +281,25 @@ has ever been made from this project, so real answer quality is unverified.
 
 ## Screenshots
 
+**Every picture below is demo data**, not the real machine. The captured
+screen is `Simulator 001 (demo) · sim-001` from the `db_3awedlou_demo` database
+(3 sessions, 1.9 kg PET, 0.9 kg filament, one session running). No picture
+shows readings that the machine did not report.
+
 | Dark | Light |
 |---|---|
-| ![Home dark](docs/screenshots/home-dark.png) | ![Home light](docs/screenshots/home-light.png) |
-| ![Machine dark](docs/screenshots/machine-dark.png) | ![Machine light](docs/screenshots/machine-light.png) |
-| ![Recycling dark](docs/screenshots/recycling-dark.png) | ![Recycling light](docs/screenshots/recycling-light.png) |
-| ![Impact dark](docs/screenshots/impact-dark.png) | ![Impact light](docs/screenshots/impact-light.png) |
+| ![Home, demo data, dark theme](docs/screenshots/home-dark.png) | ![Home, demo data, light theme](docs/screenshots/home-light.png) |
+| ![Machine, demo data, dark theme](docs/screenshots/machine-dark.png) | ![Machine, demo data, light theme](docs/screenshots/machine-light.png) |
+| ![Recycling, demo data, dark theme](docs/screenshots/recycling-dark.png) | ![Recycling, demo data, light theme](docs/screenshots/recycling-light.png) |
+| ![Impact, demo data, dark theme](docs/screenshots/impact-dark.png) | ![Impact, demo data, light theme](docs/screenshots/impact-light.png) |
 
-Captured 2026-12-01 from the current build against the local Symfony backend, so
-the motor-speed card uses the percent contract and the fan card states it is not
-reported; there is no automated screenshot export command.
+Captured 2026-12-08 with Playwright against `db_3awedlou_demo`; the demo
+database was reloaded minutes before the capture, so the timestamps are fresh.
+There is no automated screenshot export in the repository: the capture script
+was temporary and deleted after the run.
+
+The real machine cannot be used for a gallery: it currently reports a sensor
+fault, so its screens show "Not reported" in most cards.
 
 ## Security notes
 
